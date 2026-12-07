@@ -1,0 +1,2851 @@
+window.__ModuleLoader__.load({
+  id: '@local/dsh-plugin-mifit',
+  factory(require) {
+    const React = require('react')
+    const h = React.createElement
+    const { useState, useEffect, useCallback, useRef, Fragment } = React
+    // 服务基址：默认本机 8788，但允许被覆盖（换端口 / 反向代理 / 远程服务）。
+    //  1) window.__MIFIT_API__（宿主或页面注入，优先级最高）
+    //  2) localStorage['mifit.api']（用户手动改过，面板里的「服务地址」会写它）
+    //  3) 控件的 /api/mifit/scope 回包里的 service.port（端口被占时会换成别的端口）
+    const DEFAULT_API = 'http://127.0.0.1:8788'
+    function normalizeBase(v) {
+      if (typeof v !== 'string') return null
+      const s = v.trim().replace(/\/+$/, '')
+      return /^https?:\/\/[^\s]+$/i.test(s) ? s : null
+    }
+    function resolveApiBase() {
+      try {
+        const injected = normalizeBase(window.__MIFIT_API__)
+        if (injected) return injected
+        const saved = normalizeBase(localStorage.getItem('mifit.api'))
+        if (saved) return saved
+      } catch (e) { /* 无 localStorage（隐私模式）时走默认值 */ }
+      return DEFAULT_API
+    }
+    let API = resolveApiBase()
+
+    // 菜单必须挂到 document.body：DSH 外壳的 composer 容器带 transform，
+    // 直接在里面用 position:fixed 会以那个容器为包含块，坐标被平移 —— 表现就是
+    // 「点一下菜单闪到屏幕最右边」。宿主 boot 图里有 react-dom，优先用 createPortal。
+    let createPortal = null
+    try {
+      const rd = require('react-dom')
+      if (rd && typeof rd.createPortal === 'function') createPortal = rd.createPortal
+    } catch (e) { createPortal = null }
+
+    // 设计令牌全部落到 CSS 变量上（定义见下方 CSS 的 .mifit-root）。
+    // 组件里不再出现硬编码颜色：明/暗主题、宿主换肤、用户自己的配色都只需要改变量。
+    const C = {
+      bg: 'var(--mf-surface)',
+      bg2: 'var(--mf-surface-2)',
+      bg3: 'var(--mf-surface-3)',
+      fg: 'var(--mf-text)',
+      dim: 'var(--mf-text-2)',
+      faint: 'var(--mf-text-3)',
+      line: 'var(--mf-border)',
+      lineStrong: 'var(--mf-border-strong)',
+      accent: 'var(--mf-accent)',
+      onAccent: 'var(--mf-on-accent)',
+      accentLine: 'var(--mf-accent-soft)',
+      accentWeak: 'var(--mf-accent-weak)',
+      focus: 'var(--mf-focus)',
+      ok: 'var(--mf-ok)',
+      warn: 'var(--mf-warn)',
+      err: 'var(--mf-err)',
+      hover: 'var(--mf-hover)',
+      shade: 'var(--mf-shade)',
+      shadow: 'var(--mf-shadow)',
+      // 数据可视化语义色：明暗各一套，保证两种底色上都够对比
+      sGreen: 'var(--mf-c-green)',
+      sAmber: 'var(--mf-c-amber)',
+      sRed: 'var(--mf-c-red)',
+      sCyan: 'var(--mf-c-cyan)',
+      sTeal: 'var(--mf-c-teal)',
+      sBlue: 'var(--mf-c-blue)',
+    }
+
+    /**
+     * 宿主主题判定：样式只认「当前页面是深底还是浅底」。
+     * 顺序：html[data-theme] / class → body 背景色亮度 → matchMedia(prefers-color-scheme)。
+     * 用亮度兜底是因为 DSH 的主题变量名可能变，但背景色一定算得出来。
+     */
+    function detectTheme() {
+      try {
+        const el = document.documentElement
+        const mark = ((el && el.getAttribute && el.getAttribute('data-theme')) || '') + ' ' + ((el && el.className) || '')
+        if (/(^|\s|[_-])dark(\s|$|[_-])/i.test(mark)) return 'dark'
+        if (/(^|\s|[_-])light(\s|$|[_-])/i.test(mark)) return 'light'
+        const body = document.body
+        if (body) {
+          const bg = getComputedStyle(body).backgroundColor || ''
+          const m = /rgba?\(\s*(\d+)[,\s]+(\d+)[,\s]+(\d+)/i.exec(bg)
+          if (m) {
+            const l = (0.2126 * +m[1] + 0.7152 * +m[2] + 0.0722 * +m[3]) / 255
+            return l > 0.55 ? 'light' : 'dark'
+          }
+        }
+      } catch (e) { /* 拿不到样式就退回系统偏好 */ }
+      try {
+        return window.matchMedia('(prefers-color-scheme: light)').matches ? 'light' : 'dark'
+      } catch (e) { return 'dark' }
+    }
+
+    /** 跟随宿主切换：属性/类变化、系统偏好变化都会重算一次。 */
+    function useHostTheme() {
+      const [theme, setTheme] = useState(detectTheme)
+      useEffect(() => {
+        const sync = () => setTheme((prev) => {
+          const next = detectTheme()
+          return next === prev ? prev : next
+        })
+        let ob = null
+        try {
+          ob = new MutationObserver(sync)
+          ob.observe(document.documentElement, { attributes: true, attributeFilter: ['data-theme', 'class', 'style'] })
+          if (document.body) ob.observe(document.body, { attributes: true, attributeFilter: ['class', 'style'] })
+        } catch (e) { /* 老 WebView 没有 MutationObserver */ }
+        let mq = null
+        try {
+          mq = window.matchMedia('(prefers-color-scheme: light)')
+          mq.addEventListener ? mq.addEventListener('change', sync) : mq.addListener(sync)
+        } catch (e) { /* 忽略 */ }
+        return () => {
+          if (ob) ob.disconnect()
+          if (mq) { mq.removeEventListener ? mq.removeEventListener('change', sync) : mq.removeListener(sync) }
+        }
+      }, [])
+      return theme
+    }
+
+    // uiWorkspace 服务由 @deepseek-ai/dsh-client-ui-workspace 注册。
+    // 不能在 apply() 时取一次就存住：那时服务可能还没就绪，取到 null 就永久失效
+    // （这正是「所有工作区都冒出胶囊」的根因）。改为惰性取用，每次渲染都重试。
+    let wsRef = null
+
+    function normPath(p) {
+      return String(p || '').replace(/\//g, '\\').replace(/\\+$/, '').toLowerCase()
+    }
+
+    function uiWorkspaceNow() {
+      if (!wsRef) return null
+      try { return wsRef() || null } catch (e) { return null }
+    }
+
+    function currentSessionId() {
+      const ws = uiWorkspaceNow()
+      try {
+        return (ws && ws.mainReference && ws.mainReference.sessionId) || null
+      } catch (e) { return null }
+    }
+
+    function currentWorkspacePath() {
+      const ws = uiWorkspaceNow()
+      if (!ws) return null
+      try {
+        const snap = ws.workspaces && ws.workspaces.list && ws.workspaces.list.getSnapshot
+          ? ws.workspaces.list.getSnapshot() : null
+        const items = (snap && snap.items) || []
+        const sid = ws.mainReference && ws.mainReference.sessionId
+        if (sid) {
+          const hit = items.find((it) => (it.sessionIds || []).includes(sid))
+          if (hit && hit.path) return hit.path
+        }
+        const sel = ws.selection && ws.selection.getSnapshot ? ws.selection.getSnapshot() : null
+        if (sel && sel.workspaceId) {
+          const hit = items.find((it) => it.workspaceId === sel.workspaceId)
+          if (hit && hit.path) return hit.path
+        }
+      } catch (e) { /* 服务还没就绪就当作未知 */ }
+      return null
+    }
+
+    // ---------------------------------------------------------------- 纯函数
+    // 单位口径：距离 8.37 km｜时长 45:22｜配速 5:25/km｜心率 156/176 bpm｜步频 177 spm｜热量 343 kcal
+    // 云端接口的数字是字符串，本机镜像的数字是 number；配速在云端是 "5:32"、本机是 325 秒，都要吃。
+
+    function pad2(n) { return String(n).padStart(2, '0') }
+
+    function asNum(v) {
+      if (v === null || v === undefined || v === '') return null
+      const n = Number(v)
+      return Number.isFinite(n) ? n : null
+    }
+
+    function secsOf(v) {
+      if (v === null || v === undefined || v === '') return null
+      if (typeof v === 'number') return Number.isFinite(v) ? v : null
+      const s = String(v).trim()
+      if (/^\d+(\.\d+)?$/.test(s)) return Number(s)
+      const m = s.match(/^(\d+):(\d{1,2})(?::(\d{1,2}))?$/)
+      if (!m) return null
+      if (m[3] !== undefined) return Number(m[1]) * 3600 + Number(m[2]) * 60 + Number(m[3])
+      return Number(m[1]) * 60 + Number(m[2])
+    }
+
+    function fmtKm(v) {
+      const n = asNum(v)
+      return n === null ? '—' : n.toFixed(2) + ' km'
+    }
+
+    function fmtDur(v) {
+      const s = secsOf(v)
+      if (s === null) return '—'
+      const t = Math.round(s)
+      const hh = Math.floor(t / 3600)
+      const mm = Math.floor((t % 3600) / 60)
+      const ss = t % 60
+      return hh > 0 ? hh + ':' + pad2(mm) + ':' + pad2(ss) : mm + ':' + pad2(ss)
+    }
+
+    function fmtPace(v) {
+      if (v === null || v === undefined || v === '') return '—'
+      if (typeof v === 'string' && v.indexOf(':') >= 0) {
+        const s = v.trim()
+        const m = s.match(/^(\d+):(\d{1,2})$/)
+        return m ? Number(m[1]) + ':' + pad2(m[2]) + '/km' : s
+      }
+      const n = asNum(v)
+      if (n === null) return '—'
+      const t = Math.round(n)
+      return Math.floor(t / 60) + ':' + pad2(t % 60) + '/km'
+    }
+
+    function paceShort(v) { return fmtPace(v).replace(/\/km$/, '') }
+
+    function fmtHr(avg, max) {
+      const a = asNum(avg)
+      const m = asNum(max)
+      if (a === null && m === null) return '—'
+      return (a === null ? '—' : Math.round(a)) + '/' + (m === null ? '—' : Math.round(m)) + ' bpm'
+    }
+
+    function fmtSpm(v) {
+      const n = asNum(v)
+      return n === null ? '—' : Math.round(n) + ' spm'
+    }
+
+    function fmtKcal(v) {
+      const n = asNum(v)
+      return n === null ? '—' : Math.round(n) + ' kcal'
+    }
+
+    // 同步时效：胶囊只显示「小米运动健康 · 12 分钟前」（不显示条数，用户要求）。
+    function relAge(ts) {
+      const n = asNum(ts)
+      if (n === null || n <= 0) return ''
+      const sec = Math.max(0, Math.floor(Date.now() / 1000 - n))
+      if (sec < 60) return '刚刚'
+      const min = Math.floor(sec / 60)
+      if (min < 60) return min + ' 分钟前'
+      const hr = Math.floor(min / 60)
+      if (hr < 24) return hr + ' 小时前'
+      return Math.floor(hr / 24) + ' 天前'
+    }
+
+    const TYPE_LABEL = {
+      outdoor_running: '户外跑步',
+      running: '跑步',
+      treadmill_running: '跑步机',
+      walking: '健走',
+      cycling: '骑行',
+      high_interval_training: '高强度间歇',
+    }
+    function typeLabel(t) {
+      const s = String(t || '').trim()
+      if (!s) return '—'
+      return TYPE_LABEL[s] || s
+    }
+
+    // 云端 train_load_level：1 轻松 / 2 中等 / 3 偏高（小米自己的分档）。
+    const LOAD_LEVEL = { 1: '轻松', 2: '中等', 3: '偏高', 4: '很高' }
+
+    function todayStr() {
+      const d = new Date()
+      return d.getFullYear() + '-' + pad2(d.getMonth() + 1) + '-' + pad2(d.getDate())
+    }
+
+    function cutoffStr(days) {
+      const d = new Date()
+      d.setDate(d.getDate() - days)
+      return d.getFullYear() + '-' + pad2(d.getMonth() + 1) + '-' + pad2(d.getDate())
+    }
+
+    function filterByRange(rows, range) {
+      const list = Array.isArray(rows) ? rows : []
+      if (range !== '30' && range !== '90') return list.slice()
+      const cut = cutoffStr(range === '30' ? 30 : 90)
+      return list.filter((r) => r && r.date && String(r.date) >= cut)
+    }
+
+    function sortByDate(rows, dir) {
+      const list = Array.isArray(rows) ? rows.slice() : []
+      const sign = dir === 'asc' ? 1 : -1
+      return list.sort((a, b) => {
+        const ka = String((a && a.date) || '') + ' ' + String((a && a.time) || '')
+        const kb = String((b && b.date) || '') + ' ' + String((b && b.time) || '')
+        return ka.localeCompare(kb) * sign
+      })
+    }
+
+    function rowKey(r) { return String((r && r.date) || '') + ' ' + String((r && r.time) || '') }
+
+    // 逐秒序列 → 图表采样点。配速由 步频 × 步幅 反推：6000000 / (spm × cm) 秒/公里。
+    function seriesToSamples(points) {
+      const hr = []
+      const pace = []
+      const list = Array.isArray(points) ? points : []
+      for (let i = 0; i < list.length; i += 1) {
+        const p = list[i] || {}
+        const sec = asNum(p.sec)
+        if (sec === null) continue
+        const heart = asNum(p.hr)
+        if (heart !== null && heart > 30 && heart < 240) hr.push({ x: sec, y: heart })
+        const cad = asNum(p.cadence)
+        const stride = asNum(p.stride_cm)
+        if (cad > 0 && stride > 0) {
+          const s = 6000000 / (cad * stride)
+          if (s > 150 && s < 1200) pace.push({ x: sec, y: s })
+        }
+      }
+      return { hr, pace }
+    }
+
+    // 极简折线图几何：520×90，顶部留 24px 给最大/最小标注，右侧留 88px 给刻度文字。
+    function buildChart(points, opts) {
+      const o = opts || {}
+      const W = o.w || 520
+      const H = o.h || 90
+      const padL = 6
+      const padR = 88
+      const padT = 24
+      const padB = 12
+      const list = (Array.isArray(points) ? points : []).filter(
+        (p) => p && Number.isFinite(p.x) && Number.isFinite(p.y)
+      )
+      if (list.length < 2) return null
+      let min = Infinity
+      let max = -Infinity
+      let minAt = list[0]
+      let maxAt = list[0]
+      for (let i = 0; i < list.length; i += 1) {
+        const p = list[i]
+        if (p.y < min) { min = p.y; minAt = p }
+        if (p.y > max) { max = p.y; maxAt = p }
+      }
+      const rawSpan = max - min
+      const span = rawSpan > 0 ? rawSpan : 1
+      const lo = min - span * 0.1
+      const hi = max + span * 0.1
+      const x0 = list[0].x
+      const x1 = list[list.length - 1].x
+      const xSpan = x1 - x0 || 1
+      const px = (x) => padL + ((x - x0) / xSpan) * (W - padL - padR)
+      const py = (y) => padT + (1 - (y - lo) / (hi - lo)) * (H - padT - padB)
+      const poly = list.map((p) => px(p.x).toFixed(1) + ',' + py(p.y).toFixed(1)).join(' ')
+      return {
+        W, H, left: padL, right: W - padR, top: padT, bottom: H - padB,
+        min, max, span: rawSpan,
+        poly,
+        minDot: { x: px(minAt.x), y: py(minAt.y) },
+        maxDot: { x: px(maxAt.x), y: py(maxAt.y) },
+        yMin: py(min),
+        yMax: py(max),
+      }
+    }
+
+    // 云端 1 分钟心率 → 图表点。后端给的是 [["HH:MM", bpm], …]，
+    // x 取「当天第几分钟」，这样一天的点天然按时间排好、不需要再排序。
+    function dayHrToPoints(points) {
+      const out = []
+      const list = Array.isArray(points) ? points : []
+      for (let i = 0; i < list.length; i += 1) {
+        const p = list[i]
+        if (!Array.isArray(p)) continue
+        const bpm = asNum(p[1])
+        if (bpm === null || bpm < 25 || bpm > 240) continue
+        const m = String(p[0] || '').match(/^(\d{1,2}):(\d{1,2})$/)
+        if (!m) continue
+        out.push({ x: Number(m[1]) * 60 + Number(m[2]), y: bpm })
+      }
+      return out
+    }
+
+    /* ---- 导出：全部在浏览器本地拼，不经过后端、不上传 ---- */
+
+    /** 按 RFC 4180 拼 CSV：含逗号 / 引号 / 换行的字段加引号并转义。 */
+    function toCsv(rows) {
+      return rows.map((r) => r.map((v) => {
+        const s = v === null || v === undefined ? '' : String(v)
+        return /[",\r\n]/.test(s) ? '"' + s.replace(/"/g, '""') + '"' : s
+      }).join(',')).join('\r\n')
+    }
+
+    /** 触发一次本地下载；无 document（单测环境）时安静返回 false。 */
+    function downloadText(filename, text, mime) {
+      try {
+        if (typeof document === 'undefined' || typeof Blob === 'undefined') return false
+        // 加 BOM：Excel 打开中文列名不会乱码。
+        const blob = new Blob(['\ufeff' + text], { type: (mime || 'text/csv') + ';charset=utf-8' })
+        const url = URL.createObjectURL(blob)
+        const a = document.createElement('a')
+        a.href = url
+        a.download = filename
+        a.rel = 'noopener'
+        document.body.appendChild(a)
+        a.click()
+        document.body.removeChild(a)
+        setTimeout(() => { try { URL.revokeObjectURL(url) } catch (e) { /* 忽略 */ } }, 4000)
+        return true
+      } catch (e) {
+        return false
+      }
+    }
+
+    /**
+     * 这一天 → CSV。心率与睡眠混在一张表里，用 kind 列区分，方便直接透视。
+     * 列：kind / time / value / unit / extra
+     */
+    function dayCsv(day, date) {
+      const rows = [['kind', 'time', 'value', 'unit', 'extra']]
+      const hr = day && day.hr && Array.isArray(day.hr.points) ? day.hr.points : []
+      for (let i = 0; i < hr.length; i += 1) {
+        const p = hr[i]
+        if (!Array.isArray(p)) continue
+        const t = String(p[0] || '').trim()
+        // 时间不可解析的行不导出（同日多天拼一起时会脏）；数值本身不改，保持原始。
+        if (!/^\d{1,2}:\d{2}(:\d{2})?$/.test(t)) continue
+        rows.push(['heart_rate_1min', date + ' ' + t, asNum(p[1]), 'bpm', ''])
+      }
+      const stages = day && Array.isArray(day.sleep_stages) ? day.sleep_stages : []
+      for (let i = 0; i < stages.length; i += 1) {
+        const s = stages[i] || {}
+        const sec = asNum(s.seconds)
+        if (sec === null) continue
+        rows.push(['sleep_stage', String(s.start || ''), String(s.state || ''), 'second', sec])
+      }
+      return toCsv(rows)
+    }
+
+    // 睡眠分期的颜色：深睡深蓝、浅睡浅蓝、REM 紫、清醒橙。
+    // 深浅顺序是刻意的 —— 深睡最暗，一眼能看出前半夜那段密集深蓝。
+    const SLEEP_COLOR = { 深睡: '#3b5bdb', 浅睡: '#748ffc', REM: '#9775fa', 清醒: '#f0a03a' }
+    const SLEEP_ORDER = ['深睡', '浅睡', 'REM', '清醒']
+
+    function parseClock(s) {
+      const m = String(s || '').match(/(\d{4})-(\d{2})-(\d{2})[ T](\d{2}):(\d{2})(?::(\d{2}))?/)
+      if (!m) return null
+      return {
+        day: m[1] + '-' + m[2] + '-' + m[3],
+        min: Number(m[4]) * 60 + Number(m[5]) + Number(m[6] || 0) / 60,
+      }
+    }
+
+    // 日期 → 自 1970 起的天数。用来把「跨零点」的分期放到同一条时间轴上：
+    // 只比 HH:MM 会把次日 00:10 当成「比 23:40 更早」，整晚色带就塌成一条缝。
+    function dayIndex(day) {
+      const m = String(day || '').match(/^(\d{4})-(\d{2})-(\d{2})$/)
+      if (!m) return null
+      return Math.floor(Date.UTC(Number(m[1]), Number(m[2]) - 1, Number(m[3])) / 86400000)
+    }
+
+    // 睡眠分期 → 时间轴色带。用真实钟点定位（不是等宽排列），
+    // 跨零点的段按「绝对天数 × 1440 + 分钟」归一，因此前半夜不会挤在最左边。
+    function stageTimeline(stages) {
+      const list = Array.isArray(stages) ? stages : []
+      const parsed = []
+      for (let i = 0; i < list.length; i += 1) {
+        const s = list[i] || {}
+        const sec = asNum(s.seconds)
+        const a = parseClock(s.start)
+        const b = parseClock(s.end)
+        if (!a || !b || sec === null || sec <= 0) continue
+        parsed.push({ a, b, sec, state: String(s.state || '') })
+      }
+      if (!parsed.length) return null
+      const baseIdx = dayIndex(parsed[0].a.day)
+      if (baseIdx === null) return null
+
+      const segs = []
+      let totalSec = 0
+      const byState = {}
+      for (let i = 0; i < parsed.length; i += 1) {
+        const p = parsed[i]
+        const ai = dayIndex(p.a.day)
+        const bi = dayIndex(p.b.day)
+        if (ai === null || bi === null) continue
+        const startMin = (ai - baseIdx) * 1440 + p.a.min
+        let endMin = (bi - baseIdx) * 1440 + p.b.min
+        if (endMin <= startMin) endMin = startMin + p.sec / 60
+        segs.push({ startMin, endMin, state: p.state, color: SLEEP_COLOR[p.state] || C.line })
+        totalSec += p.sec
+        byState[p.state] = (byState[p.state] || 0) + p.sec
+      }
+      if (!segs.length) return null
+
+      const lo = Math.min.apply(null, segs.map((x) => x.startMin))
+      const hi = Math.max.apply(null, segs.map((x) => x.endMin))
+      const span = hi - lo || 1
+      const items = segs.map((x) => ({
+        state: x.state,
+        color: x.color,
+        left: (100 * (x.startMin - lo)) / span,
+        width: Math.max(0.15, (100 * (x.endMin - x.startMin)) / span),
+        title: x.state + ' · ' + Math.round(x.endMin - x.startMin) + ' 分钟',
+      }))
+      const legend = SLEEP_ORDER.filter((k) => byState[k]).map((k) => ({
+        state: k,
+        color: SLEEP_COLOR[k],
+        min: Math.round(byState[k] / 60),
+        pct: totalSec ? Math.round((1000 * byState[k]) / totalSec) / 10 : 0,
+      }))
+      return {
+        items,
+        legend,
+        total_min: Math.round(totalSec / 60),
+        from: lo,
+        to: hi,
+        clock: [clockLabel(lo), clockLabel(hi)],
+      }
+    }
+
+    function clockLabel(min) {
+      const m = ((Math.round(min) % 1440) + 1440) % 1440
+      return pad2(Math.floor(m / 60)) + ':' + pad2(m % 60)
+    }
+
+    // 每公里分段 → 卡片数据（纯函数，便于自测）。
+    // pace_s 是秒/公里；宽度按「快慢区间」映射到 16–100%，让视觉上能一眼看出快慢。
+    function splitsSummary(splits) {
+      const sp = (Array.isArray(splits) ? splits : []).filter((s) => s && Number.isFinite(s.km))
+      if (!sp.length) return null
+      const full = sp.filter((s) => !s.partial && Number.isFinite(s.pace_s) && s.pace_s > 0)
+      let fast = null
+      let slow = null
+      if (full.length) {
+        fast = full.reduce((a, b) => (a.pace_s <= b.pace_s ? a : b))
+        slow = full.reduce((a, b) => (a.pace_s >= b.pace_s ? a : b))
+      }
+      const span = fast && slow ? Math.max(1, slow.pace_s - fast.pace_s) : 1
+      const cards = sp.map((s) => {
+        const ok = Number.isFinite(s.pace_s) && s.pace_s > 0
+        const width = ok && fast && slow
+          ? Math.round(Math.max(10, Math.min(100, (slow.pace_s - s.pace_s) / span * 84 + 16))) : 16
+        return {
+          label: s.partial ? s.km + ' km' : 'km ' + s.km,
+          pace: ok ? fmtPace(s.pace_s) : '—',
+          hr: s.hr ? s.hr + ' bpm' : '无心率',
+          width,
+          title: '第 ' + s.km + ' 公里：' + (ok ? fmtPace(s.pace_s) + '/km' : '无配速')
+            + (s.hr ? '，均心 ' + s.hr + ' bpm' : '')
+            + (s.hr_n ? '（' + s.hr_n + ' 个 1 分钟点）' : '')
+            + (s.partial ? '，末段不足 1 公里' : ''),
+        }
+      })
+      return { n: sp.length, fast, slow, cards }
+    }
+
+    // 坡度配色：上坡暖色、下坡冷色，按百分比加深。绿=平、黄=1–3%、橙=3–6%、红>6%。
+    function gradeTone(g) {
+      if (!Number.isFinite(g)) return '#6b7280'
+      if (g >= 6) return '#dc2626'
+      if (g >= 3) return '#f97316'
+      if (g >= 1) return '#f59e0b'
+      if (g > -1) return '#22c55e'
+      if (g > -3) return '#14b8a6'
+      if (g > -6) return '#0ea5e9'
+      return '#2563eb'
+    }
+
+    // 每公里海拔剖面 → SVG 几何（纯函数，验收脚本直接调 window.__mifitPure）。
+    // 输入是 /activity 的 gps.km_profile：[{km, sec, ele_start, ele_end, net_m, grade_pct}]
+    // 输出：台阶式轮廓（每公里从 ele_start 走到 ele_end）、坡度色带、里程刻度。
+    function kmProfileModel(gps, opts) {
+      const o = opts || {}
+      const W = o.w || 640
+      const H = o.h || 60
+      const list = (gps && Array.isArray(gps.km_profile) ? gps.km_profile : [])
+        .filter((p) => p && Number.isFinite(p.km) && Number.isFinite(p.ele_start) && Number.isFinite(p.ele_end))
+        .sort((a, b) => a.km - b.km)
+      if (!list.length) return { ok: false, reason: '这次没有逐公里海拔数据' }
+      const n = list.length
+      const padT = 7
+      const padB = 3
+      let lo = Infinity
+      let hi = -Infinity
+      for (const p of list) {
+        lo = Math.min(lo, p.ele_start, p.ele_end)
+        hi = Math.max(hi, p.ele_start, p.ele_end)
+      }
+      const span = Math.max(1, hi - lo)
+      const bw = W / n
+      const y = (v) => padT + (1 - (v - lo) / span) * (H - padT - padB)
+      // 每公里的 ele_start/ele_end 各自套了一小时级别的平滑窗，相邻两段在接缝处会差几米；
+      // 直接首尾相连会画出一串假悬崖（平坦路线尤其明显）。接缝取两侧均值，轮廓就连成一条线。
+      const joints = []
+      for (let i = 0; i < n; i += 1) {
+        const p = list[i]
+        const left = i === 0 ? p.ele_start : (list[i - 1].ele_end + p.ele_start) / 2
+        if (i === 0) joints.push(left)
+        joints.push(i === n - 1 ? p.ele_end : (p.ele_end + list[i + 1].ele_start) / 2)
+      }
+      const pts = joints.map((v, i) => [i * bw, y(v)])
+      let maxGrade = null
+      let minGrade = null
+      const bars = list.map((p, i) => {
+        const x0 = i * bw
+        const g = Number.isFinite(p.grade_pct) ? p.grade_pct : null
+        if (g !== null) {
+          maxGrade = maxGrade === null ? g : Math.max(maxGrade, g)
+          minGrade = minGrade === null ? g : Math.min(minGrade, g)
+        }
+        return {
+          km: p.km, x: x0, w: Math.max(0.6, bw - 0.6), grade: g, color: gradeTone(g),
+          label: '第 ' + p.km + ' 公里：' + (g === null ? '坡度未知' : (g > 0 ? '+' : '') + g.toFixed(1) + '%')
+            + '，' + Math.round(p.ele_start) + '→' + Math.round(p.ele_end) + ' m'
+            + (Number.isFinite(p.sec) ? '，用时 ' + fmtDur(p.sec) : ''),
+        }
+      })
+      const line = pts.map((q, i) => (i ? 'L' : 'M') + q[0].toFixed(1) + ' ' + q[1].toFixed(1)).join(' ')
+      const area = line + ' L' + W.toFixed(1) + ' ' + H + ' L0 ' + H + ' Z'
+      const every = n <= 8 ? 1 : n <= 16 ? 2 : Math.ceil(n / 8)
+      const tickIdx = []
+      for (let i = 0; i < n; i += every) tickIdx.push(i)
+      if (tickIdx[tickIdx.length - 1] !== n - 1) tickIdx.push(n - 1)
+      // 刻度按真实位置给百分比（不是平均分配），不然「5 km」会印在 4.4 公里那一段下面。
+      const ticks = tickIdx.map((i) => ({
+        km: list[i].km,
+        x: i * bw + bw / 2,
+        pct: ((i * bw + bw / 2) / W) * 100,
+        first: i === 0,
+        last: i === n - 1,
+      }))
+      return {
+        ok: true, w: W, h: H, n, lo, hi, line, area, bars, ticks,
+        maxGrade, minGrade, totalKm: list[n - 1].km,
+      }
+    }
+
+    // GPS 轨迹 → 等比例 SVG 路径。经度按 cos(纬度) 压缩，否则在高纬度会横向拉长。
+    // 只画折线，不画地图（离线、不需要任何瓦片请求）。
+    function trackPath(points, opts) {
+      const o = opts || {}
+      const W = o.w || 520
+      const H = o.h || 150
+      const pad = 6
+      const list = (Array.isArray(points) ? points : []).filter(
+        (p) => p && Number.isFinite(p.lat) && Number.isFinite(p.lon)
+      )
+      if (list.length < 2) return null
+      let minLat = Infinity
+      let maxLat = -Infinity
+      let minLon = Infinity
+      let maxLon = -Infinity
+      let midLat = 0
+      for (let i = 0; i < list.length; i += 1) {
+        const p = list[i]
+        if (p.lat < minLat) minLat = p.lat
+        if (p.lat > maxLat) maxLat = p.lat
+        if (p.lon < minLon) minLon = p.lon
+        if (p.lon > maxLon) maxLon = p.lon
+        midLat += p.lat
+      }
+      midLat /= list.length
+      const kx = Math.cos((midLat * Math.PI) / 180) || 1
+      const spanX = (maxLon - minLon) * kx
+      const spanY = maxLat - minLat
+      if (spanX <= 0 && spanY <= 0) return null
+      // 等比缩放：取较大的那一维定比例，保证形状不变形。
+      const k = Math.min((W - pad * 2) / (spanX || 1e-9), (H - pad * 2) / (spanY || 1e-9))
+      const offX = pad + ((W - pad * 2) - spanX * k) / 2
+      const offY = pad + ((H - pad * 2) - spanY * k) / 2
+      const px = (lon) => offX + (lon - minLon) * kx * k
+      const py = (lat) => offY + (maxLat - lat) * k
+      const d = list.map((p, i) => (i ? 'L' : 'M') + px(p.lon).toFixed(1) + ' ' + py(p.lat).toFixed(1)).join(' ')
+      return {
+        W, H, d,
+        start: { x: px(list[0].lon), y: py(list[0].lat) },
+        end: { x: px(list[list.length - 1].lon), y: py(list[list.length - 1].lat) },
+        n: list.length,
+        latSpan: maxLat - minLat,
+        lonSpan: maxLon - minLon,
+      }
+    }
+
+    function shiftDate(date, delta) {
+      const m = String(date || '').match(/^(\d{4})-(\d{2})-(\d{2})$/)
+      if (!m) return ''
+      const t = new Date(Number(m[1]), Number(m[2]) - 1, Number(m[3]))
+      t.setDate(t.getDate() + delta)
+      return t.getFullYear() + '-' + pad2(t.getMonth() + 1) + '-' + pad2(t.getDate())
+    }
+
+    function errMsg(e) {
+      if (!e) return '未知错误'
+      return String(e.message || e)
+    }
+
+    // ---------------------------------------------------------------- 网络层
+    // 后端的错误正文形如 { error: "..." } 或 { desc: "..." }；非 2xx 一律把它抬出来，
+    // 不允许只把 "HTTP 500" 甩给用户。
+
+    async function request(path, opts) {
+      let res
+      try {
+        res = await fetch(API + path, Object.assign({ cache: 'no-store' }, opts || {}))
+      } catch (e) {
+        throw new Error('无法连接本机服务（127.0.0.1:8788），请确认 mifit 服务在运行')
+      }
+      let text = ''
+      try { text = await res.text() } catch (e) { text = '' }
+      let data = null
+      if (text) {
+        try { data = JSON.parse(text) } catch (e) { data = null }
+      }
+      if (!res.ok) {
+        const body = data && (data.desc || data.error || data.message)
+        throw new Error(body ? String(body) : '接口 ' + path.split('?')[0] + ' 返回 HTTP ' + res.status)
+      }
+      if (data === null) throw new Error('接口 ' + path.split('?')[0] + ' 返回的不是 JSON')
+      return data
+    }
+    function get(path) { return request(path) }
+    function post(path, body) {
+      return request(path, {
+        method: 'POST',
+        headers: body ? { 'Content-Type': 'application/json' } : undefined,
+        body: body ? JSON.stringify(body) : undefined,
+      })
+    }
+
+    const CSS = `
+      /* ── 设计令牌 ─────────────────────────────────────────────────────────
+         一套变量同时服务明暗两个主题；组件只引用 var()，不写死颜色。
+         想换品牌色只改 --mf-accent / --mf-on-accent 两行。 */
+      .mifit-root {
+        --mf-surface: #14161b;
+        --mf-surface-2: #1b1e26;
+        --mf-surface-3: #232733;
+        --mf-text: #edf0f5;
+        --mf-text-2: #a4abba;
+        --mf-text-3: #6e7688;
+        --mf-border: rgba(255, 255, 255, .10);
+        --mf-border-strong: rgba(255, 255, 255, .18);
+        --mf-accent: #ff7a29;
+        --mf-on-accent: #201206;
+        --mf-accent-soft: #ffa25c;
+        --mf-accent-weak: rgba(255, 122, 41, .16);
+        --mf-focus: #8ab4ff;
+        --mf-ok: #3ddc97;
+        --mf-warn: #f2b13c;
+        --mf-err: #ff7b7b;
+        --mf-hover: rgba(255, 255, 255, .06);
+        --mf-shade: rgba(255, 255, 255, .035);
+        --mf-shadow: 0 18px 48px rgba(0, 0, 0, .52), 0 2px 8px rgba(0, 0, 0, .32);
+        --mf-shadow-sm: 0 8px 22px rgba(0, 0, 0, .34);
+        --mf-c-green: #22c55e;
+        --mf-c-amber: #f59e0b;
+        --mf-c-red: #dc2626;
+        --mf-c-cyan: #0ea5e9;
+        --mf-c-teal: #14b8a6;
+        --mf-c-blue: #60a5fa;
+        --mf-r-sm: 6px;
+        --mf-r-md: 10px;
+        --mf-r-lg: 14px;
+        --mf-fs-1: 10.5px;
+        --mf-fs-2: 11.5px;
+        --mf-fs-3: 12.5px;
+        --mf-fs-4: 13.5px;
+        --mf-fs-5: 16px;
+        color-scheme: dark;
+      }
+      .mifit-root[data-mifit-theme="light"] {
+        --mf-surface: #ffffff;
+        --mf-surface-2: #f6f7f9;
+        --mf-surface-3: #eef0f4;
+        --mf-text: #191d24;
+        --mf-text-2: #5a6472;
+        --mf-text-3: #8b93a1;
+        --mf-border: rgba(17, 24, 39, .12);
+        --mf-border-strong: rgba(17, 24, 39, .22);
+        --mf-accent: #c2410c;
+        --mf-on-accent: #ffffff;
+        --mf-accent-soft: #e2670f;
+        --mf-accent-weak: rgba(194, 65, 12, .10);
+        --mf-focus: #2563eb;
+        --mf-ok: #0f8a5f;
+        --mf-warn: #a15c00;
+        --mf-err: #c53030;
+        --mf-hover: rgba(17, 24, 39, .05);
+        --mf-shade: rgba(17, 24, 39, .028);
+        --mf-shadow: 0 18px 48px rgba(15, 23, 42, .18), 0 2px 8px rgba(15, 23, 42, .10);
+        --mf-shadow-sm: 0 8px 22px rgba(15, 23, 42, .14);
+        --mf-c-green: #15803d;
+        --mf-c-amber: #b45309;
+        --mf-c-red: #b91c1c;
+        --mf-c-cyan: #0369a1;
+        --mf-c-teal: #0f766e;
+        --mf-c-blue: #1d4ed8;
+        color-scheme: light;
+      }
+
+      /* ── 基础 ──────────────────────────────────────────────────────────── */
+      .mifit-root, .mifit-root * { box-sizing: border-box; }
+      .mifit-root {
+        font-family: ui-sans-serif, -apple-system, "Segoe UI", "PingFang SC",
+          "Hiragino Sans GB", "Microsoft YaHei", system-ui, sans-serif;
+        font-size: var(--mf-fs-3);
+        line-height: 1.5;
+        color: var(--mf-text);
+        -webkit-font-smoothing: antialiased;
+        text-rendering: optimizeLegibility;
+      }
+      .mifit-root button,
+      .mifit-root input,
+      .mifit-root select { font: inherit; color: inherit; }
+      .mifit-root :where(button, input, [tabindex]):focus-visible {
+        outline: 2px solid var(--mf-focus);
+        outline-offset: 2px;
+      }
+      .mf-num, .mifit-root td, .mifit-root .mf-kpi__value { font-variant-numeric: tabular-nums; }
+      .mf-sr {
+        position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px;
+        overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; border: 0;
+      }
+
+      /* ── 胶囊 ──────────────────────────────────────────────────────────── */
+      .mf-chip {
+        display: inline-flex; align-items: center; gap: 7px;
+        height: 26px; padding: 0 10px 0 9px;
+        font-size: var(--mf-fs-2); letter-spacing: .01em;
+        color: var(--mf-text-2);
+        background: transparent;
+        border: 1px solid var(--mf-border);
+        border-radius: 999px;
+        cursor: pointer; user-select: none; white-space: nowrap;
+        transition: background 120ms ease, border-color 120ms ease, color 120ms ease;
+      }
+      .mf-chip:hover { background: var(--mf-hover); border-color: var(--mf-border-strong); color: var(--mf-text); }
+      .mf-chip[aria-expanded="true"] { background: var(--mf-hover); border-color: var(--mf-border-strong); color: var(--mf-text); }
+      .mf-chip__name { color: var(--mf-text); font-weight: 550; }
+      .mf-chip__meta { color: var(--mf-text-2); }
+      .mf-chip__dot { width: 7px; height: 7px; border-radius: 999px; flex: none; box-shadow: 0 0 0 3px var(--mf-accent-weak); }
+      .mf-chip__dot[data-state="up"] { background: var(--mf-ok); box-shadow: 0 0 0 3px color-mix(in srgb, var(--mf-ok) 22%, transparent); }
+      .mf-chip__dot[data-state="down"] { background: var(--mf-err); box-shadow: 0 0 0 3px color-mix(in srgb, var(--mf-err) 20%, transparent); }
+      .mf-chip__dot[data-state="busy"] { background: var(--mf-warn); animation: mf-pulse 1.4s ease-in-out infinite; box-shadow: none; }
+      .mf-chip__caret { font-size: 8px; color: var(--mf-text-3); transition: transform 140ms ease; }
+      .mf-chip[aria-expanded="true"] .mf-chip__caret { transform: rotate(180deg); }
+      @keyframes mf-pulse { 0%, 100% { opacity: 1; } 50% { opacity: .35; } }
+
+      /* ── 菜单 ──────────────────────────────────────────────────────────── */
+      .mf-menu {
+        position: fixed; width: 300px; max-height: min(72vh, 460px); overflow-y: auto;
+        padding: 6px; z-index: 2147483000;
+        background: var(--mf-surface); color: var(--mf-text);
+        border: 1px solid var(--mf-border-strong); border-radius: var(--mf-r-lg);
+        box-shadow: var(--mf-shadow);
+        animation: mf-pop 120ms ease-out;
+      }
+      @keyframes mf-pop { from { opacity: 0; transform: translateY(6px) scale(.985); } to { opacity: 1; transform: none; } }
+      .mf-menu__label {
+        padding: 6px 10px 4px; font-size: var(--mf-fs-1); letter-spacing: .08em;
+        text-transform: uppercase; color: var(--mf-text-3);
+      }
+      .mf-menu__item {
+        display: flex; align-items: center; gap: 8px; width: 100%;
+        padding: 7px 10px; border: 0; border-radius: 8px; background: transparent;
+        color: var(--mf-text); font-size: var(--mf-fs-3); text-align: left;
+        cursor: pointer; transition: background 100ms ease;
+      }
+      .mf-menu__item:hover:not(:disabled),
+      .mf-menu__item[data-hover="1"]:not(:disabled) { background: var(--mf-hover); }
+      .mf-menu__item:disabled { opacity: .55; cursor: default; }
+      .mf-menu__item[data-danger="1"] { color: var(--mf-err); }
+      .mf-menu__item-main { flex: 1 1 auto; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+      .mf-menu__item .mf-menu__hint { flex: none; }
+      .mf-menu__hint { color: var(--mf-text-3); font-size: var(--mf-fs-1); white-space: nowrap; }
+      .mf-menu__sep { height: 1px; background: var(--mf-border); margin: 5px 6px; }
+
+      /* ── 面板外壳 ──────────────────────────────────────────────────────── */
+      .mf-panel {
+        position: fixed; right: 20px; bottom: 96px; width: 640px;
+        max-width: calc(100vw - 32px); max-height: min(80vh, 780px);
+        display: flex; flex-direction: column; overflow: hidden;
+        background: var(--mf-surface); color: var(--mf-text);
+        border: 1px solid var(--mf-border-strong); border-radius: 16px;
+        box-shadow: var(--mf-shadow); z-index: 60;
+        font-size: var(--mf-fs-3);
+        animation: mf-rise 160ms cubic-bezier(.2, .8, .2, 1);
+      }
+      @keyframes mf-rise { from { opacity: 0; transform: translateY(10px) scale(.99); } to { opacity: 1; transform: none; } }
+      .mf-panel__head {
+        display: flex; align-items: center; gap: 10px; flex: none;
+        padding: 12px 14px 12px 16px;
+        border-bottom: 1px solid var(--mf-border);
+        background: linear-gradient(180deg, var(--mf-shade), transparent);
+      }
+      .mf-panel__ident { display: flex; align-items: center; gap: 9px; min-width: 0; }
+      .mf-panel__mark {
+        width: 26px; height: 26px; flex: none; display: grid; place-items: center;
+        border-radius: 8px; font-size: 13px; font-weight: 700;
+        background: var(--mf-accent-weak); color: var(--mf-accent);
+        border: 1px solid color-mix(in srgb, var(--mf-accent) 28%, transparent);
+      }
+      .mf-panel__title {
+        display: flex; align-items: baseline; gap: 8px; min-width: 0;
+        font-size: var(--mf-fs-4); font-weight: 600; letter-spacing: .01em;
+      }
+      .mf-panel__title strong { flex: none; white-space: nowrap; }
+      .mf-panel__sub {
+        color: var(--mf-text-3); font-size: var(--mf-fs-1); font-weight: 400;
+        white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+      }
+      .mf-panel__actions { display: flex; align-items: center; gap: 4px; margin-left: auto; }
+      .mf-panel__body { padding: 14px 16px 18px; overflow-y: auto; flex: 1 1 auto; min-height: 0; }
+      .mf-panel__body::-webkit-scrollbar { width: 10px; }
+      .mf-panel__body::-webkit-scrollbar-thumb { background: var(--mf-border-strong); border-radius: 999px; border: 3px solid transparent; background-clip: content-box; }
+
+      /* ── 按钮 ──────────────────────────────────────────────────────────── */
+      .mf-btn {
+        display: inline-flex; align-items: center; justify-content: center; gap: 6px;
+        height: 26px; padding: 0 9px; border-radius: 8px;
+        border: 1px solid var(--mf-border); background: transparent; color: var(--mf-text);
+        font-size: var(--mf-fs-2); white-space: nowrap; cursor: pointer;
+        transition: background 110ms ease, border-color 110ms ease, color 110ms ease, opacity 110ms ease;
+      }
+      .mf-btn:hover:not(:disabled) { background: var(--mf-hover); border-color: var(--mf-border-strong); }
+      .mf-btn:active:not(:disabled) { transform: translateY(.5px); }
+      .mf-btn:disabled { opacity: .55; cursor: default; }
+      .mf-btn.is-primary {
+        background: var(--mf-accent); border-color: transparent; color: var(--mf-on-accent);
+        font-weight: 600;
+      }
+      .mf-btn.is-primary:hover:not(:disabled) { background: color-mix(in srgb, var(--mf-accent) 88%, white); border-color: transparent; }
+      .mf-btn.is-quiet { border-color: transparent; color: var(--mf-text-2); }
+      .mf-btn.is-quiet:hover:not(:disabled) { color: var(--mf-text); }
+      .mf-btn.is-icon { width: 26px; padding: 0; color: var(--mf-text-2); }
+      .mf-btn.is-sm { height: 22px; padding: 0 7px; font-size: var(--mf-fs-1); }
+      .mf-btn.is-danger { color: var(--mf-err); }
+      .mf-spin { display: inline-block; animation: mf-spin 1.1s linear infinite; }
+      @keyframes mf-spin { to { transform: rotate(360deg); } }
+
+      /* ── 分段控件（标签 / 筛选 / 模式切换）────────────────────────────── */
+      .mf-seg {
+        display: inline-flex; align-items: center; gap: 2px; padding: 2px;
+        background: var(--mf-surface-3); border: 1px solid var(--mf-border);
+        border-radius: 999px;
+      }
+      .mf-seg .mf-btn {
+        height: 22px; border: 0; border-radius: 999px; background: transparent;
+        color: var(--mf-text-2); font-size: var(--mf-fs-1); padding: 0 10px;
+      }
+      .mf-seg .mf-btn:hover:not(:disabled) { background: transparent; color: var(--mf-text); }
+      .mf-seg .mf-btn.is-primary {
+        background: var(--mf-surface); color: var(--mf-text); font-weight: 600;
+        box-shadow: 0 1px 2px rgba(0, 0, 0, .28);
+      }
+
+      /* ── 卡片 / 区块 ───────────────────────────────────────────────────── */
+      .mf-card {
+        position: relative;
+        border: 1px solid var(--mf-border); border-radius: var(--mf-r-md);
+        background: var(--mf-shade); padding: 12px 14px; margin-bottom: 12px;
+      }
+      .mf-card__head { display: flex; align-items: baseline; gap: 8px; margin-bottom: 10px; flex-wrap: wrap; }
+      .mf-card__title { font-size: var(--mf-fs-2); font-weight: 600; letter-spacing: .02em; color: var(--mf-text); }
+      .mf-card__meta { font-size: var(--mf-fs-1); color: var(--mf-text-3); }
+      .mf-card__meta.is-right { margin-left: auto; }
+      .mf-kpis { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px; }
+      .mf-kv.is-list { grid-template-columns: 1fr; gap: 0; margin-bottom: 10px; }
+      .mf-kv.is-list .mf-kv__row { padding: 5px 0; border-bottom: 1px solid var(--mf-border); }
+      .mf-kpi { min-width: 0; padding: 8px 10px; border-radius: var(--mf-r-sm); background: var(--mf-surface-2); border: 1px solid var(--mf-border); }
+      .mf-kpi__label { color: var(--mf-text-3); font-size: var(--mf-fs-1); letter-spacing: .02em; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+      .mf-kpi__value { font-size: var(--mf-fs-5); font-weight: 600; line-height: 1.25; margin-top: 2px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+      .mf-kpi__sub { color: var(--mf-text-2); font-size: var(--mf-fs-1); margin-top: 1px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+      .mf-kv { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 4px 14px; }
+      .mf-kv__row { display: flex; justify-content: space-between; gap: 8px; padding: 3px 0; border-bottom: 1px dotted var(--mf-border); }
+      .mf-kv__k { color: var(--mf-text-2); font-size: var(--mf-fs-2); }
+      .mf-kv__v { font-variant-numeric: tabular-nums; font-size: var(--mf-fs-2); text-align: right; }
+      .mf-chips { display: flex; flex-wrap: wrap; gap: 6px; }
+      .mf-tag {
+        font-size: var(--mf-fs-1); color: var(--mf-text-2); background: var(--mf-surface-2);
+        border: 1px solid var(--mf-border); border-radius: 999px; padding: 1px 8px; white-space: nowrap;
+      }
+
+      /* ── 表格 ──────────────────────────────────────────────────────────── */
+      .mf-tablewrap { overflow: auto; max-height: 46vh; border: 1px solid var(--mf-border); border-radius: var(--mf-r-md); }
+      .mf-table { width: 100%; border-collapse: separate; border-spacing: 0; font-size: var(--mf-fs-2); table-layout: fixed; }
+      .mf-table thead th {
+        position: sticky; top: 0; z-index: 1;
+        padding: 6px 8px; font-weight: 500; font-size: var(--mf-fs-1); color: var(--mf-text-3);
+        text-align: left; background: var(--mf-surface-3);
+        border-bottom: 1px solid var(--mf-border);
+        white-space: nowrap;
+      }
+      .mf-table thead th.mf-num { text-align: right; }
+      .mf-table td { padding: 5px 8px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+      .mf-table td.mf-num { text-align: right; }
+      .mf-table tbody tr { cursor: pointer; }
+      .mf-table tbody tr.mf-row:hover td { background: var(--mf-hover); }
+      .mf-table tbody tr.mf-row[aria-expanded="true"] td { background: var(--mf-accent-weak); }
+      .mf-table tbody tr.mf-row:focus-visible { outline: 2px solid var(--mf-focus); outline-offset: -2px; }
+      .mf-table tbody tr + tr td { border-top: 1px solid var(--mf-border); }
+      .mf-caret { color: var(--mf-text-3); font-size: 9px; margin-right: 5px; }
+      .mf-detail td { padding: 10px 12px 12px; background: var(--mf-surface-2); }
+      .mf-detail__head { display: flex; align-items: baseline; gap: 8px; flex-wrap: wrap; margin-bottom: 8px; }
+      .mf-detail__title { font-weight: 600; font-size: var(--mf-fs-3); }
+
+      /* ── 输入 ──────────────────────────────────────────────────────────── */
+      .mf-input {
+        width: 100%; height: 28px; padding: 0 9px; margin-bottom: 6px;
+        border-radius: 8px; border: 1px solid var(--mf-border);
+        background: var(--mf-surface-2); color: var(--mf-text);
+        font-size: var(--mf-fs-2);
+        transition: border-color 110ms ease, background 110ms ease;
+      }
+      .mf-input::placeholder { color: var(--mf-text-3); }
+      .mf-input:focus { border-color: var(--mf-accent); background: var(--mf-surface); outline: none; }
+
+      /* ── 状态 / 空态 / 提示 ────────────────────────────────────────────── */
+      .mf-muted { color: var(--mf-text-3); }
+      .mf-dim { color: var(--mf-text-2); }
+      .mf-err { color: var(--mf-err); }
+      .mf-warn { color: var(--mf-warn); }
+      .mf-ok { color: var(--mf-ok); }
+      .mf-note { font-size: var(--mf-fs-2); line-height: 1.55; }
+      .mf-empty {
+        padding: 14px 12px; text-align: center; color: var(--mf-text-3);
+        border: 1px dashed var(--mf-border); border-radius: var(--mf-r-md);
+        font-size: var(--mf-fs-2); line-height: 1.6;
+      }
+      .mf-empty__title { color: var(--mf-text-2); font-size: var(--mf-fs-3); margin-bottom: 4px; }
+      .mf-loading { display: inline-flex; align-items: center; gap: 6px; color: var(--mf-text-2); }
+      .mf-errbox {
+        border: 1px solid color-mix(in srgb, var(--mf-err) 45%, transparent);
+        background: color-mix(in srgb, var(--mf-err) 8%, transparent);
+        border-radius: var(--mf-r-sm); padding: 7px 9px; font-size: var(--mf-fs-2); line-height: 1.55;
+        margin-bottom: 8px;
+      }
+      .mf-badge {
+        display: inline-flex; align-items: center; gap: 4px;
+        font-size: var(--mf-fs-1); padding: 1px 7px; border-radius: 999px;
+        border: 1px solid var(--mf-border); color: var(--mf-text-2); background: var(--mf-surface-2);
+      }
+      .mf-badge[data-tone="ok"] { color: var(--mf-ok); border-color: color-mix(in srgb, var(--mf-ok) 40%, transparent); background: color-mix(in srgb, var(--mf-ok) 10%, transparent); }
+      .mf-badge[data-tone="warn"] { color: var(--mf-warn); border-color: color-mix(in srgb, var(--mf-warn) 40%, transparent); background: color-mix(in srgb, var(--mf-warn) 10%, transparent); }
+      .mf-badge[data-tone="err"] { color: var(--mf-err); border-color: color-mix(in srgb, var(--mf-err) 40%, transparent); background: color-mix(in srgb, var(--mf-err) 10%, transparent); }
+
+      /* ── 进度条 ────────────────────────────────────────────────────────── */
+      .mf-bar { position: relative; height: 3px; border-radius: 999px; background: var(--mf-border); overflow: hidden; }
+      .mf-bar::after {
+        content: ''; position: absolute; top: 0; bottom: 0; left: 0; width: 38%;
+        background: var(--mf-accent); border-radius: 999px;
+        animation: mf-slide 1.15s ease-in-out infinite;
+      }
+      @keyframes mf-slide { 0% { transform: translateX(-110%); } 100% { transform: translateX(300%); } }
+
+      /* ── 提示条 ────────────────────────────────────────────────────────── */
+      .mf-toast {
+        position: fixed; max-width: min(400px, calc(100vw - 24px));
+        z-index: 63; pointer-events: auto;
+        background: var(--mf-surface); color: var(--mf-text);
+        border: 1px solid var(--mf-border-strong); border-radius: 12px;
+        padding: 9px 11px; font-size: var(--mf-fs-2); line-height: 1.5;
+        box-shadow: var(--mf-shadow-sm);
+        animation: mf-toast-in 160ms ease-out;
+      }
+      .mf-toast[data-tone="ok"] { border-color: color-mix(in srgb, var(--mf-ok) 45%, var(--mf-border)); }
+      .mf-toast[data-tone="warn"] { border-color: color-mix(in srgb, var(--mf-warn) 45%, var(--mf-border)); }
+      .mf-toast[data-tone="err"] { border-color: color-mix(in srgb, var(--mf-err) 50%, var(--mf-border)); }
+      .mf-toast[data-pinned="1"] { border-color: var(--mf-accent); }
+      @keyframes mf-toast-in { from { opacity: 0; transform: translateY(6px); } to { opacity: 1; transform: none; } }
+      .mf-toast__row { display: flex; align-items: flex-start; gap: 8px; }
+      .mf-toast__text { flex: 1 1 auto; min-width: 0; white-space: pre-wrap; }
+      .mf-toast__dot { width: 6px; height: 6px; border-radius: 999px; margin-top: 6px; flex: none; background: var(--mf-text-3); }
+      .mf-toast[data-tone="ok"] .mf-toast__dot { background: var(--mf-ok); }
+      .mf-toast[data-tone="warn"] .mf-toast__dot { background: var(--mf-warn); }
+      .mf-toast[data-tone="err"] .mf-toast__dot { background: var(--mf-err); }
+      .mf-toast[data-busy="1"] .mf-toast__dot { background: var(--mf-warn); animation: mf-pulse 1.4s ease-in-out infinite; }
+      .mf-toast[data-tone="ok"] .mf-toast__text { color: var(--mf-ok); }
+      .mf-toast[data-tone="warn"] .mf-toast__text { color: var(--mf-warn); }
+      .mf-toast[data-tone="err"] .mf-toast__text { color: var(--mf-err); }
+      .mf-toast[data-busy="1"] { cursor: default; }
+      .mf-toast__age {
+        color: var(--mf-text-3); font-size: var(--mf-fs-1);
+        font-variant-numeric: tabular-nums; margin-left: auto; padding-top: 1px;
+      }
+      .mf-toast__close {
+        border: 0; background: transparent; color: var(--mf-text-3); cursor: pointer;
+        font-size: 13px; line-height: 1; padding: 2px 3px; border-radius: 5px;
+      }
+      .mf-toast__close:hover { color: var(--mf-text); background: var(--mf-hover); }
+
+      /* ── 补充：结构性小组件 ─────────────────────────────────────────────── */
+      .mf-chip__sep { color: var(--mf-text-3); }
+      .mf-row-actions { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px; }
+      .mf-card.is-focus { border-color: color-mix(in srgb, var(--mf-accent) 55%, var(--mf-border)); }
+      .mf-card.is-focus::before {
+        content: ''; position: absolute; left: 0; top: 10px; bottom: 10px; width: 2px;
+        border-radius: 2px; background: var(--mf-accent);
+      }
+      .mf-card__foot { margin-top: 12px; padding-top: 12px; border-top: 1px solid var(--mf-border); }
+      .mf-card__foot .mf-card__title { font-size: var(--mf-fs-1); color: var(--mf-text-3); letter-spacing: .02em; font-weight: 500; margin-bottom: 7px; }
+      .mf-note.is-live { color: var(--mf-text-2); }
+      .mf-note.is-live .mf-note__row { display: flex; align-items: center; gap: 6px; margin-bottom: 5px; }
+      .mf-note.is-tight { margin: 6px 0 0; font-size: var(--mf-fs-1); }
+      .mf-input.is-sm { width: auto; padding: 3px 7px; margin-bottom: 0; font-size: var(--mf-fs-1); }
+      .mf-head { color: var(--mf-text-3); text-align: left; }
+      .mf-head th { font-weight: 500; }
+
+      @media (prefers-reduced-motion: reduce) {
+        .mifit-root *, .mifit-root *::after { animation: none !important; transition: none !important; }
+        .mf-bar::after { width: 100%; opacity: .5; }
+      }
+    `
+
+    function btn(label, onClick, opts) {
+      const o = opts || {}
+      const busy = !!o.busy
+      const cls = ['mf-btn']
+      if (o.primary) cls.push('is-primary')
+      if (o.ghost) cls.push('is-quiet')
+      if (o.icon) cls.push('is-icon')
+      if (o.small) cls.push('is-sm')
+      if (o.danger) cls.push('is-danger')
+      return h('button', {
+        key: o.key,
+        type: 'button',
+        className: cls.join(' '),
+        onClick,
+        disabled: busy,
+        title: o.title || label,
+        'aria-busy': busy ? 'true' : undefined,
+        'aria-pressed': o.pressed === undefined ? undefined : (o.pressed ? 'true' : 'false'),
+      },
+        busy ? h(Fragment, null,
+          h('span', { className: 'mf-spin', 'aria-hidden': 'true' }, '◌'), label) : label,
+      )
+    }
+
+    /** 三段式数字块：标签 / 主值 / 副标。面板里所有「一张卡片三个数」都用它。 */
+    function statCell(label, value, sub, title) {
+      return h('div', { className: 'mf-kpi', title },
+        h('div', { className: 'mf-kpi__label' }, label),
+        h('div', { className: 'mf-kpi__value' }, value),
+        h('div', { className: 'mf-kpi__sub' }, sub || ''),
+      )
+    }
+
+    function Sparkline(props) {
+      const cfg = props.cfg
+      if (!cfg) return null
+      const maxLabel = props.maxLabel
+      const minLabel = props.minLabel
+      // 面积路径：把折线点串回基线，绘一条淡色带，让曲线在深/浅底上都有「体量」。
+      const pts = String(cfg.poly || '').trim().split(/\s+/).filter(Boolean)
+      const area = pts.length >= 2
+        ? 'M' + pts[0].split(',')[0] + ' ' + cfg.bottom + ' L' + pts.join(' L') + ' L'
+          + pts[pts.length - 1].split(',')[0] + ' ' + cfg.bottom + ' Z'
+        : null
+      return h('svg', {
+        viewBox: '0 0 ' + cfg.W + ' ' + cfg.H,
+        width: cfg.W,
+        height: cfg.H,
+        role: 'img',
+        'aria-label': props.aria,
+        style: { display: 'block', width: '100%', maxWidth: cfg.W, height: 'auto', overflow: 'visible' },
+      },
+        h('title', null, props.aria),
+        area ? h('path', { d: area, fill: props.color, opacity: 0.16, stroke: 'none' }) : null,
+        h('line', { x1: cfg.left, y1: cfg.yMax, x2: cfg.right, y2: cfg.yMax, stroke: C.line, strokeWidth: 1, strokeDasharray: '2 4', opacity: 0.9 }),
+        h('line', { x1: cfg.left, y1: cfg.yMin, x2: cfg.right, y2: cfg.yMin, stroke: C.line, strokeWidth: 1, strokeDasharray: '2 4', opacity: 0.9 }),
+        h('line', { x1: cfg.left, y1: cfg.bottom, x2: cfg.right, y2: cfg.bottom, stroke: C.lineStrong, strokeWidth: 1 }),
+        h('polyline', {
+          points: cfg.poly, fill: 'none', stroke: props.color,
+          strokeWidth: 2, strokeLinejoin: 'round', strokeLinecap: 'round',
+        }),
+        h('circle', { cx: cfg.maxDot.x, cy: cfg.maxDot.y, r: 2.6, fill: props.color, stroke: C.bg, strokeWidth: 1 }),
+        h('circle', { cx: cfg.minDot.x, cy: cfg.minDot.y, r: 2.6, fill: props.color, stroke: C.bg, strokeWidth: 1 }),
+        h('text', { x: cfg.left, y: 10, fontSize: 9.5, fill: C.faint, 'font-variant-numeric': 'tabular-nums' }, maxLabel),
+        h('text', { x: cfg.right + 4, y: 10, fontSize: 9.5, fill: C.faint, 'font-variant-numeric': 'tabular-nums' }, minLabel),
+      )
+    }
+
+    // 海拔剖面 + 每公里坡度：数据来自 /activity 的 gps.km_profile（本机 1 Hz GPS 平滑后的逐公里升降）。
+    // 上方是台阶式轮廓（每公里从 ele_start 走到 ele_end），下方是同宽的坡度色带，鼠标停在色块上给数字。
+    function KmProfile(props) {
+      const gps = (props && props.gps) || {}
+      const m = kmProfileModel(gps, { w: 640, h: 60 })
+      if (!m.ok) return null
+      const band = 10
+      const flat = m.maxGrade !== null && m.maxGrade < 1 && m.minGrade > -1
+      const head = ['海拔剖面 · ' + m.n + ' 段（每公里一段）']
+      if (Number.isFinite(gps.climb_m) || Number.isFinite(gps.drop_m)) {
+        head.push('累计爬升 ' + (gps.climb_m || 0) + ' m / 下降 ' + (gps.drop_m || 0) + ' m'
+          + (flat ? '（含 GPS 残差）' : ''))
+      }
+      if (Number.isFinite(gps.alt_max) && Number.isFinite(gps.alt_min)) {
+        head.push('最高 ' + Math.round(gps.alt_max) + ' / 最低 ' + Math.round(gps.alt_min) + ' m')
+      }
+      if (m.maxGrade !== null) {
+        head.push(flat
+          ? '坡度平坦（每公里都在 ±1% 内）'
+          : '最陡 +' + m.maxGrade.toFixed(1) + '% / 最陡下坡 ' + m.minGrade.toFixed(1) + '%')
+      }
+      return h('div', { style: { marginTop: 8 } },
+        h('div', { style: { color: C.dim, fontSize: 11, marginBottom: 4, lineHeight: 1.6 } }, head.join(' · ')),
+        h('svg', {
+          viewBox: '0 0 ' + m.w + ' ' + m.h,
+          width: '100%', height: m.h, preserveAspectRatio: 'none',
+          role: 'img',
+          'aria-label': '海拔剖面，' + m.n + ' 公里段，海拔 ' + Math.round(m.lo) + ' 到 ' + Math.round(m.hi) + ' 米',
+          style: { display: 'block', width: '100%' },
+        },
+          h('path', { d: m.area, fill: 'rgba(255,255,255,0.10)', stroke: 'none' }),
+          h('path', { d: m.line, fill: 'none', stroke: C.accentLine, strokeWidth: 1.3, strokeLinejoin: 'round' })
+        ),
+        h('svg', {
+          viewBox: '0 0 ' + m.w + ' ' + band,
+          width: '100%', height: band, preserveAspectRatio: 'none',
+          role: 'img', 'aria-label': '每公里坡度色带',
+          style: { display: 'block', width: '100%', marginTop: 2 },
+        },
+          m.bars.map((b) => h('rect', {
+            key: 'g' + b.km, x: b.x, y: 0, width: b.w, height: band, rx: 1, fill: b.color,
+          }, h('title', null, b.label)))
+        ),
+        h('div', {
+          style: {
+            position: 'relative', height: 13, marginTop: 2,
+            fontSize: 10, color: C.dim, fontVariantNumeric: 'tabular-nums',
+          },
+        }, m.ticks.map((t) => {
+          const st = { position: 'absolute', top: 0, whiteSpace: 'nowrap' }
+          if (t.first) st.left = 0
+          else if (t.last) st.right = 0
+          else { st.left = t.pct + '%'; st.transform = 'translateX(-50%)' }
+          return h('span', { key: 't' + t.km, style: st }, t.km + ' km')
+        })),
+        h('div', { style: { color: C.dim, fontSize: 10, marginTop: 3, lineHeight: 1.5 } },
+          '坡度：绿 ≤1% / 黄 1–3% / 橙 3–6% / 红 >6%，青蓝为下坡。海拔取每公里首尾、接缝取两侧均值，纵轴按本次海拔范围拉伸。'
+          + (gps.flatness_note ? gps.flatness_note : ''))
+      )
+    }
+
+    function Connector() {
+      const theme = useHostTheme()
+      const [scope, setScope] = useState(null)       // { home, heuristicActive, hint }
+      const [poll, setPoll] = useState(0)           // 轮询次数：用来延迟「兜底判定」
+      const [here, setHere] = useState(null)         // 当前工作区路径（来自 uiWorkspace）
+      const [health, setHealth] = useState(null)
+      const [local, setLocal] = useState([])
+      const [localErr, setLocalErr] = useState('')
+      const [rows, setRows] = useState([])           // 云端活动（最多 200 条，接口上限）
+      const [rowsTotal, setRowsTotal] = useState(0)
+      const [rowsErr, setRowsErr] = useState('')
+      const [cloud, setCloud] = useState(null)
+      const [cloudErr, setCloudErr] = useState('')
+      const [snap, setSnap] = useState(null)
+      const [snapErr, setSnapErr] = useState('')
+      // 「这一天」视图：1 分钟心率曲线 + 睡眠分期色带 + 静息心率 + 当天课次。
+      // 默认取最近一个有数据的日期（云端 summary 的 hr_1min_last）。
+      const [dayDate, setDayDate] = useState('')
+      const [dayData, setDayData] = useState(null)
+      const [dayErr, setDayErr] = useState('')
+      const [dayLoading, setDayLoading] = useState(false)
+      const [check, setCheck] = useState(null)
+      const [tab, setTab] = useState('cloud')
+      const [open, setOpen] = useState(false)
+      const [menu, setMenu] = useState(false)            // 上拉菜单（像权限选择器那种）
+      const [pos, setPos] = useState({ left: 20, top: 300 })
+      const [hover, setHover] = useState(-1)
+      const [busy, setBusy] = useState('')
+      const [busyT0, setBusyT0] = useState(0)
+      const [tick, setTick] = useState(0)
+      const [note, setNote] = useState('')
+      const [noteKind, setNoteKind] = useState('info')
+      const [toast, setToast] = useState(null)
+      // 提示条交互：默认 3 秒自动消失；点它一下固定住，点别处或按 Esc 才关。
+      const [toastPin, setToastPin] = useState(false)
+      const [toastPos, setToastPos] = useState({ right: 20, bottom: 58 })
+      const [loading, setLoading] = useState(true)
+      const [range, setRange] = useState('all')          // 'all' | '30' | '90'
+      const [sortDir, setSortDir] = useState('desc')
+      const [visibleCount, setVisibleCount] = useState(60)
+const [scrolled, setScrolled] = useState(0)      // 面板正文已滚动距离，>120 时显示「回到顶部」
+      const [detail, setDetail] = useState(null)
+      // 本机镜像默认隐藏：App 只保存它自己记录过的课次，永远滞后于云端（现在只有 2 条），
+      // 默认显示「本机 2」只会误导。需要逐秒序列时在菜单里手动打开。
+      const [showLocal, setShowLocal] = useState(() => {
+        try { return localStorage.getItem('mifit.showLocal') === '1' } catch (e) { return false }
+      })
+      const [loginOpen, setLoginOpen] = useState(false)
+      const [mode, setMode] = useState('sms')        // 'sms' = 手机号验证码（官方主入口）| 'pwd' = 密码
+      const [user, setUser] = useState('')
+      const [pwd, setPwd] = useState('')
+      const [cap, setCap] = useState('')
+      const [capUrl, setCapUrl] = useState('')
+      const [capBust, setCapBust] = useState(0)
+      const [stage, setStage] = useState('')         // '' | 'captcha' | 'code'
+      const [smsCode, setSmsCode] = useState('')
+      const [masked, setMasked] = useState('')
+
+      const chipRef = useRef(null)
+      const menuBoxRef = useRef(null)
+      const panelBodyRef = useRef(null)
+      const detailSeq = useRef(0)
+      const toastRef = useRef(null)
+
+      // 作用域：路径对比优先，宿主「最近会话」只作兜底。（这段逻辑不允许改）
+      useEffect(() => {
+        let stop = false
+        let timer = null
+        const tickFn = async () => {
+          const p = currentWorkspacePath()
+          const sid = currentSessionId()
+          if (!stop) setHere(p)
+          try {
+            const q = sid ? '?session=' + encodeURIComponent(sid) : ''
+            const r = await fetch('/api/mifit/scope' + q, { credentials: 'include', cache: 'no-store' })
+            if (!r.ok) throw new Error('HTTP ' + r.status)
+            const j = await r.json()
+            if (!stop) { setScope(j); setPoll((n) => n + 1) }
+          } catch (e) {
+            if (!stop) setScope((s) => s || { home: null, heuristicActive: false, hint: 'scope 接口不可用：' + e.message })
+          }
+        }
+        const start = () => {
+          if (stop || timer) return
+          tickFn()
+          timer = setInterval(tickFn, 2000)
+        }
+        const halt = () => {
+          if (timer) { clearInterval(timer); timer = null }
+        }
+        // 页面不可见时停轮询：后台标签页不该每 2 秒打一次接口。
+        const onVis = () => { if (document.hidden) halt(); else start() }
+        start()
+        document.addEventListener('visibilitychange', onVis)
+        return () => {
+          stop = true
+          halt()
+          document.removeEventListener('visibilitychange', onVis)
+        }
+      }, [])
+
+      const load = useCallback(async () => {
+        setLoading(true)
+        try {
+          const hlt = await get('/health')
+          setHealth(hlt)
+        } catch (e) {
+          setHealth({ ok: false, error: errMsg(e) })
+        }
+        try {
+          // 本机镜像只有逐秒序列和 /cloud/check 的 local 侧能给出「这一课」的全字段；
+          // /activities 是云端权威 CSV（当前 237 行），只在它恰好带 source=vhd 的行时兜底。
+          const seen = Object.create(null)
+          const merged = []
+          const add = (r) => {
+            if (!r) return
+            const k = rowKey(r)
+            if (!seen[k]) { seen[k] = 1; merged.push(r) }
+          }
+          let firstErr = null
+          try {
+            const chk = await get('/cloud/check')
+            if (chk && chk.ok === false) throw new Error(chk.error || chk.message || '一致性接口失败')
+            const pairs = (chk && chk.pairs) || []
+            pairs.forEach((p) => add(p && p.local))
+          } catch (e) { firstErr = e }
+          try {
+            const acts = await get('/activities?days=400')
+            const list = (acts && (acts.items || acts.activities)) || []
+            list.filter((r) => r && r.source === 'vhd').forEach(add)
+          } catch (e) { if (!firstErr) firstErr = e }
+          setLocal(merged)
+          if (!merged.length && firstErr) setLocalErr(errMsg(firstErr))
+          else setLocalErr('')
+        } catch (e) {
+          setLocalErr(errMsg(e))
+        }
+        try {
+          setCloud(await get('/cloud/status'))
+          setCloudErr('')
+        } catch (e) {
+          setCloud(null)
+          setCloudErr(errMsg(e))
+        }
+        try {
+          const s = await get('/cloud/summary')
+          setSnap(s)
+          setSnapErr('')
+          setDayDate((d) => d || (s && s.hr_1min_last) || '')
+        } catch (e) {
+          setSnap(null)
+          setSnapErr(errMsg(e))
+        }
+        // 一次取全部（后端上限 5000），日期筛选与「显示更多」都在本地做。
+        try {
+          const cl = await get('/cloud/latest?n=5000')
+          setRows((cl && cl.items) || [])
+          setRowsTotal((cl && cl.total) || 0)
+          setRowsErr('')
+        } catch (e) {
+          setRowsErr(errMsg(e))
+        }
+        setLoading(false)
+      }, [])
+
+      useEffect(() => { load() }, [load])
+
+      // 「这一天」按需加载：只在面板打开且选中日期变化时取，不跟轮询。
+      const loadDay = useCallback(async (date) => {
+        if (!date) return
+        setDayLoading(true)
+        try {
+          const d = await get('/cloud/day?date=' + encodeURIComponent(date))
+          setDayData(d)
+          setDayErr('')
+        } catch (e) {
+          setDayData(null)
+          setDayErr(errMsg(e))
+        }
+        setDayLoading(false)
+      }, [])
+
+      useEffect(() => {
+        if (!open || !dayDate) return
+        loadDay(dayDate)
+      }, [open, dayDate, loadDay])
+
+      useEffect(() => {
+        if (!busy) return undefined
+        const t = setInterval(() => setTick(Date.now()), 500)
+        return () => clearInterval(t)
+      }, [busy])
+
+      // 提示条：默认 3 秒自动消失；点它固定后不再计时。
+      useEffect(() => {
+        if (!toast || busy || toastPin) return undefined
+        const t = setTimeout(() => setToast(null), 3000)
+        return () => clearTimeout(t)
+      }, [toast, busy, toastPin])
+
+      // 固定态：点提示条以外的地方就收起（和菜单同一套处理）。
+      useEffect(() => {
+        if (!toastPin) return undefined
+        const onDown = (e) => {
+          if (toastRef.current && toastRef.current.contains(e.target)) return
+          setToastPin(false)
+          setToast(null)
+        }
+        document.addEventListener('mousedown', onDown, true)
+        document.addEventListener('touchstart', onDown, true)
+        return () => {
+          document.removeEventListener('mousedown', onDown, true)
+          document.removeEventListener('touchstart', onDown, true)
+        }
+      }, [toastPin])
+
+      // 面板打开时提示条让位（面板正文本来就有同一条消息）。
+      useEffect(() => {
+        if (!open) return
+        setToast(null)
+        setToastPin(false)
+      }, [open])
+
+      // 位置：钉在胶囊正上方（右边缘对齐胶囊右边缘），不再猜祖先容器。
+      // 只信胶囊自己的 rect：它一定在输入区那一行，量它永远不会跑到屏幕顶上。
+      useEffect(() => {
+        if (!toast && !busy) return undefined
+        let raf = 0
+        const place = () => {
+          const chip = chipRef.current
+          const vv = window.visualViewport
+          const vh = (vv && vv.height) || window.innerHeight || 0
+          const vw = (vv && vv.width) || window.innerWidth || 0
+          const r = chip ? chip.getBoundingClientRect() : null
+          if (!r || (!r.width && !r.height)) {
+            setToastPos((p) => (p.right === 20 && p.bottom === 58 ? p : { right: 20, bottom: 58 }))
+            return
+          }
+          const bottom = Math.round(Math.min(Math.max(vh - 24, 12), Math.max(12, vh - r.top + 6)))
+          const right = Math.round(Math.min(Math.max(vw - 12, 12), Math.max(12, vw - r.right)))
+          setToastPos((p) => (p.bottom === bottom && p.right === right ? p : { right, bottom }))
+        }
+        const schedule = () => {
+          if (raf) return
+          raf = window.requestAnimationFrame(() => { raf = 0; place() })
+        }
+        schedule()
+        place()   // 首帧就位，避免从默认位置跳一下
+        window.addEventListener('resize', schedule)
+        window.addEventListener('scroll', schedule, true)
+        // 输入框变高（多行文本）会把胶囊顶上去，尺寸变化也得跟着重新量。
+        let ro = null
+        if (typeof window.ResizeObserver === 'function' && chipRef.current) {
+          ro = new window.ResizeObserver(schedule)
+          ro.observe(chipRef.current)
+        }
+        return () => {
+          if (raf) window.cancelAnimationFrame(raf)
+          window.removeEventListener('resize', schedule)
+          window.removeEventListener('scroll', schedule, true)
+          if (ro) ro.disconnect()
+        }
+      }, [toast, busy])
+
+      // 菜单打开时把焦点交给第一项；Esc 关闭并把焦点还给胶囊。
+      useEffect(() => {
+        if (!menu) return undefined
+        const box = menuBoxRef.current
+        if (box) {
+          const first = box.querySelector('[role="menuitem"]:not([disabled])')
+          if (first) first.focus()
+        }
+        const onScroll = () => setMenu(false)
+        window.addEventListener('resize', onScroll)
+        window.addEventListener('scroll', onScroll, true)
+        return () => {
+          window.removeEventListener('resize', onScroll)
+          window.removeEventListener('scroll', onScroll, true)
+        }
+      }, [menu])
+
+      // 点菜单和胶囊以外的地方就收起（替代全屏透明遮罩）。
+      useEffect(() => {
+        if (!menu) return undefined
+        const onDown = (e) => {
+          const t = e.target
+          if (menuBoxRef.current && menuBoxRef.current.contains(t)) return
+          if (chipRef.current && chipRef.current.contains(t)) return
+          setMenu(false)
+        }
+        document.addEventListener('mousedown', onDown, true)
+        document.addEventListener('touchstart', onDown, true)
+        return () => {
+          document.removeEventListener('mousedown', onDown, true)
+          document.removeEventListener('touchstart', onDown, true)
+        }
+      }, [menu])
+
+      useEffect(() => {
+        if (!menu && !open && !toastPin) return undefined
+        const onKey = (e) => {
+          if (e.key !== 'Escape' || e.isComposing) return
+          if (menu) {
+            e.preventDefault()
+            setMenu(false)
+            if (chipRef.current) chipRef.current.focus()
+          } else if (open) {
+            e.preventDefault()
+            setOpen(false)
+            if (chipRef.current) chipRef.current.focus()
+          } else if (toastPin) {
+            e.preventDefault()
+            setToastPin(false)
+            setToast(null)
+          }
+        }
+        document.addEventListener('keydown', onKey)
+        return () => document.removeEventListener('keydown', onKey)
+      }, [menu, open, toastPin])
+
+      useEffect(() => { setVisibleCount(60) }, [range, sortDir, tab])
+
+      // 切表、改筛选或改排序时收起详情，并让还在路上的 /series 响应失效，避免旧行把新表顶开。
+      useEffect(() => {
+        detailSeq.current += 1
+        setDetail(null)
+      }, [tab, range, sortDir])
+
+      const elapsed = busy && busyT0 ? Math.max(0, Math.round(((tick || busyT0) - busyT0) / 1000)) : 0
+      // 忙的时候进度（标签 + 秒数 + 进度条）只出现在提示条上；胶囊不再重复刷一遍同样的字。
+      // 面板打开时提示条让位，这时才让胶囊接管这段文字。
+      const toastShowsProgress = !!busy && !open
+      const BUSY_LABEL = {
+        sync: '重扫本机镜像', cloudsync: '云端全量同步', cloud: '免扫码续期', check: '一致性校验',
+        login: '账号密码登录', sms: '发送短信验证码', smsv: '验证短信登录', logout: '清除登录态',
+      }
+
+      const begin = (kind, text) => {
+        const t0 = Date.now()
+        setBusy(kind); setBusyT0(t0); setTick(t0)
+        setNote(text); setNoteKind('info')
+        setToastPin(false)
+        setToast({ text, kind: 'info', at: t0 })
+      }
+      const finish = (text, kind) => {
+        setNote(text); setNoteKind(kind || 'info')
+        setToastPin(false)
+        setToast({ text, kind: kind || 'info', at: Date.now() })
+      }
+
+      const sync = async () => {
+        begin('sync', '正在重扫本机镜像…')
+        const t0 = Date.now()
+        try {
+          const r = await post('/refresh')
+          const wall = ((Date.now() - t0) / 1000).toFixed(1)
+          const found = r && r.records_found !== undefined ? r.records_found : '—'
+          const scan = r && r.scan_ms !== undefined ? r.scan_ms : 0
+          finish('已重扫本机镜像：' + found + ' 条 · 扫描 ' + scan + 'ms · 耗时 ' + wall + 's', 'ok')
+          await load()
+        } catch (e) {
+          finish('扫描失败：' + errMsg(e), 'err')
+        }
+        setBusy('')
+      }
+
+      const relogin = async () => {
+        begin('cloud', '正在用本机 passToken 续期…')
+        try {
+          const r = await post('/cloud/refresh')
+          if (r && r.ok) finish(r.message || '免扫码续期成功', 'ok')
+          else finish('续期失败：' + ((r && (r.error || r.desc)) || '未知'), 'err')
+          await load()
+        } catch (e) {
+          finish('续期失败：' + errMsg(e), 'err')
+        }
+        setBusy('')
+      }
+
+      const cloudSync = async () => {
+        begin('cloudsync', '正在增量同步（运动 + 睡眠 + 心率 + 步数）…')
+        const t0 = Date.now()
+        const badSteps = (r) => (r && Array.isArray(r.steps) ? r.steps.filter((s) => s.rc !== 0) : [])
+        // 服务端把原因写在 message / hint / steps[].err 里，error/desc 只有少数路径才有。
+        // 之前只读 error/desc，于是 401 那种失败在面板上显示成「云端同步失败：未知」。
+        const failText = (r) => {
+          if (!r) return '服务没有返回内容'
+          const msg = r.message || r.error || r.desc || r.code || '同步失败'
+          const bad = badSteps(r)
+          const first = bad.find((s) => (s.err && s.err.length) || (s.tail && s.tail.length))
+          // 优先报 stderr 那行（「HTTP Error 401: Unauthorized」这种才是原因），
+          // tail 里多是「[session] userId=…」这类噪声，只在没有 stderr 时兜底。
+          const line = first
+            ? ([].concat(first.err || []).filter(Boolean).slice(-1)[0]
+              || [].concat(first.tail || []).filter(Boolean).slice(-1)[0]
+              || '')
+            : ''
+          return line ? msg + '（' + String(line).trim().slice(0, 120) + '）' : msg
+        }
+        const needRefresh = (r) => {
+          if (!r) return false
+          if (r.code === 'token_expired') return true
+          const blob = JSON.stringify([r.steps || [], r.message || '', r.error || '', r.hint || ''])
+          return /401|Unauthorized/i.test(blob)
+        }
+        try {
+          let r = await post('/cloud/sync')
+          if (r && !r.ok && needRefresh(r)) {
+            // serviceToken 会在 TTL 之内就失效（2026-12-06 实测第 3 天就 401）。
+            // 按实际回包反应：先免扫码续票，再重跑一次同步；续不成才报错。
+            const rf = await post('/cloud/refresh').catch(() => null)
+            if (rf && rf.ok) {
+              r = await post('/cloud/sync')
+            } else {
+              const rfMsg = rf ? (rf.message || rf.error || rf.desc || '未知') : '续期接口没响应'
+              finish('云端同步失败：token 过期，免扫码续票也没成功——' + rfMsg
+                + '；同步这边：' + failText(r), 'err')
+              setBusy('')
+              await load()
+              return
+            }
+          }
+          if (r && r.ok) {
+            const bad = badSteps(r)
+            const wall = ((Date.now() - t0) / 1000).toFixed(1)
+            const base = '云端同步完成：' + (r.activities || 0) + ' 条运动 · '
+              + (r.sleep_nights || 0) + ' 晚睡眠 · 耗时 ' + wall + 's'
+              + (r.refresh && r.refresh.ok ? '（token 已自动续期）' : '')
+            if (bad.length) finish('部分步骤失败（' + bad.map((s) => s.step).join('、') + '）。' + base, 'warn')
+            else finish(base, 'ok')
+            setSnap(r)
+          } else {
+            finish('云端同步失败：' + failText(r), 'err')
+          }
+          await load()
+        } catch (e) {
+          finish('云端同步失败：' + errMsg(e), 'err')
+        }
+        setBusy('')
+      }
+
+      const runCheck = async () => {
+        begin('check', '正在把本机逐秒统计与云端聚合值逐条对照…')
+        try {
+          const r = await get('/cloud/check')
+          setCheck(r)
+          if (!r || r.ok === false) finish('校验失败：' + ((r && r.error) || '未知'), 'err')
+          else finish(r.pairs && r.pairs.length ? '校验完成：' + r.pairs.length + ' 组配对' : '校验完成：没有可配对课次', 'ok')
+        } catch (e) {
+          setCheck(null)
+          finish('校验失败：' + errMsg(e), 'err')
+        }
+        setBusy('')
+      }
+
+      const doSmsSend = async () => {
+        begin('sms', '正在请求小米发送验证码…')
+        try {
+          const r = await post('/cloud/sms/start', { phone: user, captcha: cap })
+          if (r && r.ok) {
+            finish('已登录 · ' + (r.user_id || ''), 'ok')
+            setLoginOpen(false); setStage(''); setPwd(''); setCap(''); setCapUrl(''); setSmsCode('')
+          } else if (r && r.need_captcha) {
+            setCapUrl(r.captcha_url || ''); setCapBust((x) => x + 1); setStage('captcha')
+            finish('小米要图形验证码（' + (r.desc || r.code || '') + '）：填图里 4–6 位字符，再点「发送验证码」', 'warn')
+          } else if (r && r.need_code) {
+            setStage('code'); setMasked(r.masked || '')
+            finish('短信已发到 ' + (r.masked || user) + '（10 分钟内有效）：填 6 位验证码，再点「完成登录」', 'info')
+          } else {
+            finish('发码失败：' + ((r && (r.desc || r.code)) || '未知'), 'err')
+          }
+          await load()
+        } catch (e) {
+          finish('发码失败：' + errMsg(e), 'err')
+        }
+        setBusy('')
+      }
+
+      const doSmsVerify = async () => {
+        begin('smsv', '正在验证短信验证码…')
+        try {
+          const r = await post('/cloud/sms/verify', { code: smsCode })
+          if (r && r.ok) {
+            finish((r.message || '登录成功') + (r.user_id ? ' · 账号 ' + r.user_id : '') + ' · 现在可以直接拉云端全量了', 'ok')
+            setLoginOpen(false); setStage(''); setSmsCode(''); setCap(''); setCapUrl('')
+          } else {
+            finish('验证码登录失败：' + ((r && (r.desc || r.code)) || '未知'), 'err')
+          }
+          await load()
+        } catch (e) {
+          finish('验证码登录失败：' + errMsg(e), 'err')
+        }
+        setBusy('')
+      }
+
+      const doLogin = async () => {
+        begin('login', '正在登录小米账号…')
+        try {
+          const r = await post('/cloud/login', { user, password: pwd, captcha: cap })
+          if (r && r.ok) {
+            finish((r.message || '登录成功') + (r.user_id ? ' · 账号 ' + r.user_id : ''), 'ok')
+            setLoginOpen(false); setPwd(''); setCap(''); setCapUrl('')
+          } else if (r && r.need_captcha) {
+            setCapUrl(r.captcha_url || ''); setCapBust((x) => x + 1)
+            finish('需要验证码（' + (r.desc || r.code || '') + '），填下面这张图再点登录', 'warn')
+          } else {
+            finish('登录失败：' + ((r && (r.desc || r.code)) || '未知'), 'err')
+          }
+          await load()
+        } catch (e) {
+          finish('登录失败：' + errMsg(e), 'err')
+        }
+        setBusy('')
+      }
+
+      const doLogout = async () => {
+        begin('logout', '正在清除本机登录态…')
+        try {
+          const r = await post('/cloud/logout')
+          finish((r && r.message) || '已清除本机登录态', 'ok')
+          await load()
+        } catch (e) {
+          finish('清除失败：' + errMsg(e), 'err')
+        }
+        setBusy('')
+      }
+
+      const openMenu = () => {
+        const el = chipRef.current
+        if (!el) return
+        const r = el.getBoundingClientRect()
+        const W = 268
+        const M = 8
+        const vw = window.innerWidth || 1024
+        const left = Math.min(Math.max(M, r.left + r.width / 2 - W / 2), Math.max(M, vw - W - M))
+        // 用 top + translateY(-100%) 定位：菜单底边钉在胶囊上方 8px，高矮都不用预知。
+        setPos({ left, top: Math.max(M, r.top - M) })
+        setMenu(true)
+        setHover(-1)
+      }
+
+      const closePanel = () => {
+        setOpen(false)
+        if (chipRef.current) chipRef.current.focus()
+      }
+
+      // 面板正文滚动：记住位置（决定要不要显示「回到顶部」），并顺手把详情收起，
+      // 免得用户在长表里滚到一半被旧详情卡住。
+      const onPanelScroll = (e) => {
+        const t = e && e.currentTarget
+        setScrolled(t ? t.scrollTop : 0)
+      }
+
+      const scrollTop = () => {
+        const box = panelBodyRef.current
+        if (box) box.scrollTo ? box.scrollTo({ top: 0, behavior: 'smooth' }) : (box.scrollTop = 0)
+        setScrolled(0)
+      }
+
+      const onMenuKey = (e) => {
+        if (e.key === 'Escape') {
+          e.preventDefault(); e.stopPropagation()
+          setMenu(false)
+          if (chipRef.current) chipRef.current.focus()
+          return
+        }
+        if (e.key !== 'ArrowDown' && e.key !== 'ArrowUp' && e.key !== 'Home' && e.key !== 'End' && e.key !== 'Tab') return
+        if (e.key === 'Tab') {
+          e.preventDefault()
+          setMenu(false)
+          if (chipRef.current) chipRef.current.focus()
+          return
+        }
+        const box = menuBoxRef.current
+        if (!box) return
+        const items = Array.prototype.slice.call(box.querySelectorAll('[role="menuitem"]:not([disabled])'))
+        if (!items.length) return
+        e.preventDefault()
+        const idx = items.indexOf(document.activeElement)
+        let next
+        if (e.key === 'Home') next = 0
+        else if (e.key === 'End') next = items.length - 1
+        else if (e.key === 'ArrowDown') next = idx < 0 ? 0 : (idx + 1) % items.length
+        else next = idx <= 0 ? items.length - 1 : idx - 1
+        items[next].focus()
+      }
+
+      const loadSeries = (key, row) => {
+        const seq = detailSeq.current + 1
+        detailSeq.current = seq
+        setDetail({ key, row, loading: true })
+        const date = row && row.date
+        const tm = row && row.time
+        // 逐秒序列（本机）与每公里分段（1 Hz GPS）并行取；任一失败都不影响另一个。
+        const pSeries = get('/series?date=' + encodeURIComponent(date || '') + '&step=10')
+          .catch((e) => ({ __err: errMsg(e) }))
+        let aggUrl = '/activity?date=' + encodeURIComponent(date || '') + '&detail=1'
+        if (tm) aggUrl += '&time=' + encodeURIComponent(tm)
+        const pSplits = get(aggUrl).catch(() => null)
+        Promise.all([pSeries, pSplits]).then(([s, a]) => {
+          if (detailSeq.current !== seq) return
+          const sp = (a && a.splits) || null
+          const common = {
+            key, row,
+            splits: sp,
+            gps: (a && a.gps) || null,
+            splitsSource: (a && a.splits_source) || '',
+            hr1: (a && a.hr_1min) || null,
+            hr1Note: (a && a.hr_1min_note) || '',
+            timeSplits: (a && a.time_splits) || null,
+            timeSplitsNote: (a && a.time_splits_note) || '',
+            detailError: (a && a.detail_error) || '',
+          }
+          if (s && s.__err) {
+            setDetail(Object.assign({}, common, { error: s.__err }))
+            return
+          }
+          setDetail(Object.assign({}, common, {
+            points: (s && s.points) || [],
+            samples: (s && s.samples) || 0,
+            step: (s && s.step) || 10,
+            csv: s && s.full_csv,
+          }))
+        })
+      }
+
+      // 没有本机逐秒序列时，退到云端能给的三种东西：
+      //   ① splits      每公里分段（导出包 1 Hz GPS 轨迹，231/237）
+      //   ② hr_1min     课次时间窗内的 1 分钟心率点（236/237）
+      //   ③ time_splits 没有 GPS 时按 5 分钟切的心率段（给距离 0 的室内课用）
+      // App 里点开一条运动看到的每公里配速/心率就是 ①；② ③ 是「有些还是没有」的补丁。
+      const loadAgg = (key, row) => {
+        const seq = detailSeq.current + 1
+        detailSeq.current = seq
+        setDetail({ key, row, loading: true })
+        const date = row && row.date
+        const tm = row && row.time
+        let url = '/activity?date=' + encodeURIComponent(date || '') + '&detail=1'
+        // 同一天可能有好几节课（2026-09-07 有 4 条）；带 time 才不会取错那一节。
+        if (tm) url += '&time=' + encodeURIComponent(tm)
+        get(url)
+          .then((a) => {
+            if (detailSeq.current !== seq) return
+            const sp = (a && a.splits) || null
+            const hr1 = (a && a.hr_1min) || null
+            const ts = (a && a.time_splits) || null
+            setDetail({
+              key, row,
+              agg: !(sp || hr1 || ts),
+              splits: sp,
+              gps: (a && a.gps) || null,
+              splitsSource: (a && a.splits_source) || '',
+              hr1: hr1,
+              hr1Note: (a && a.hr_1min_note) || '',
+              timeSplits: ts,
+              timeSplitsNote: (a && a.time_splits_note) || '',
+              detailError: (a && a.detail_error) || '',
+            })
+          })
+          .catch((e) => {
+            if (detailSeq.current !== seq) return
+            setDetail({ key, row, agg: true, aggError: errMsg(e) })
+          })
+      }
+
+      const hasLocalSeries = (row) => {
+        const date = row && row.date
+        if (!date) return false
+        // /series 只认日期；同一天有两节课时，用开始时间对齐，宁可退回聚合值也不画错曲线。
+        return local.some((l) => l && l.date === date && (!row.time || !l.time || l.time === row.time))
+      }
+
+      const openDetail = (key, row, kind) => {
+        if (detail && detail.key === key) {
+          detailSeq.current += 1
+          setDetail(null)
+          return
+        }
+        if (!row || !row.date) {
+          detailSeq.current += 1
+          setDetail({ key, row: row || {}, agg: true })
+          return
+        }
+        if (kind !== 'local' && !hasLocalSeries(row)) {
+          loadAgg(key, row)
+          return
+        }
+        loadSeries(key, row)
+      }
+
+      const retryDetail = () => {
+        if (!detail || !detail.row) return
+        // 有本机逐秒序列（或刚才就是走 /series 那条路）→ 重取逐秒；否则重取云端那几层。
+        if (detail.agg || !hasLocalSeries(detail.row)) loadAgg(detail.key, detail.row)
+        else loadSeries(detail.key, detail.row)
+      }
+
+      if (scope === null) return null
+      // 判定优先级：① 工作区路径对比（最准）② 会话目录（宿主按 session id 反查）
+      // ③ 全局最近会话（兜底，已知不可靠）。都拿不到就隐藏，宁可不显示也不串区。
+      let active
+      if (here && scope.home) active = normPath(here) === normPath(scope.home)
+      else if (scope.sessionActive !== null && scope.sessionActive !== undefined) active = scope.sessionActive === true
+      else if (poll >= 6) active = scope.heuristicActive === true
+      else active = false
+      if (!active) return null
+
+      const online = !!(health && health.ok)
+      const localCount = local.length
+      const cloudCount = (snap && snap.activities) || rowsTotal || rows.length
+      const cloudSorted = sortByDate(rows, sortDir)
+      const cloudFiltered = filterByRange(cloudSorted, range)
+      const cloudView = cloudFiltered.slice(0, visibleCount)
+      const localView = sortByDate(local, sortDir)
+      const noteColor = noteKind === 'err' ? C.err : noteKind === 'ok' ? C.ok : noteKind === 'warn' ? C.warn : C.dim
+
+      // 胶囊本体：只显示「● 小米运动健康 · 8 分钟前」，条数一律不显示（用户要求），
+      // 动作全部收进上拉菜单（像权限选择器那样）。
+      const chip = h('button', {
+        ref: chipRef,
+        type: 'button',
+        'aria-haspopup': 'menu',
+        'aria-expanded': menu ? 'true' : 'false',
+        'aria-controls': 'mifit-menu',
+        'aria-label': '小米运动健康' + (snap && snap.last_sync ? '，' + relAge(snap.last_sync) : '') + '，打开操作菜单',
+        onClick: () => { if (menu) { setMenu(false); return } openMenu() },
+        onKeyDown: (e) => {
+          if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+            e.preventDefault()
+            if (!menu) openMenu()
+          }
+        },
+        title: busy
+          ? (BUSY_LABEL[busy] || '处理中') + '：已用 ' + elapsed + ' 秒，点开可查看进度'
+          : '小米运动健康：上次同步 ' + (snap && snap.last_sync ? relAge(snap.last_sync) : '未知') + '，点开是操作菜单（同步 / 云端全量 / 详情 / 账号）',
+        'aria-busy': busy ? 'true' : 'false',
+        className: 'mf-chip',
+      },
+        h('span', {
+          'aria-hidden': 'true',
+          className: 'mf-chip__dot',
+          'data-state': busy ? 'busy' : (online ? 'up' : 'down'),
+        }),
+        h('span', { className: 'mf-chip__name' }, '小米运动健康'),
+        h('span', { 'aria-hidden': 'true', className: 'mf-chip__sep' }, '·'),
+        h('span', { className: 'mf-chip__meta' },
+          busy
+            ? (toastShowsProgress
+              // 提示条已经在报进度，这里只留状态点，不再报第二遍秒数
+              ? (snap && snap.last_sync ? relAge(snap.last_sync) : '同步中')
+              : h(Fragment, { key: 'busy' },
+                  h('span', { className: 'mf-spin', 'aria-hidden': 'true' }, '◌'),
+                  ' ' + (BUSY_LABEL[busy] || '处理中') + ' · ' + elapsed + 's'))
+            : (snap && snap.last_sync ? relAge(snap.last_sync) : '未同步')),
+        h('span', { className: 'mf-chip__caret', 'aria-hidden': 'true' }, '▾'),
+      )
+
+      const itemStyle = (i, o) => ({
+        color: o && o.danger ? C.err : C.fg,
+        opacity: o && o.busy ? 0.6 : 1,
+      })
+
+      const item = (i, label, hint, onClick, opts) => {
+        const o = opts || {}
+        return h('button', {
+          key: i, type: 'button', role: 'menuitem', tabIndex: -1, disabled: !!o.busy,
+          className: 'mf-menu__item',
+          'data-hover': hover === i ? '1' : undefined,
+          'data-danger': o.danger ? '1' : undefined,
+          title: o.title || label,
+          onClick: () => { setMenu(false); onClick() },
+          onMouseEnter: () => setHover(i), onMouseLeave: () => setHover(-1),
+          style: itemStyle(i, o),
+        },
+          h('span', { className: 'mf-menu__item-main' },
+            o.busy ? h('span', { className: 'mf-loading' },
+              h('span', { className: 'mf-spin', 'aria-hidden': 'true' }, '◌'), label) : label),
+          hint ? h('span', { className: 'mf-menu__hint' }, hint) : null,
+        )
+      }
+
+      const menuNode = menu ? h('div', {
+        id: 'mifit-menu',
+        ref: menuBoxRef,
+        role: 'menu',
+        'aria-label': '小米运动健康 操作菜单',
+        'aria-orientation': 'vertical',
+        'data-mifit-portal': createPortal ? 'body' : 'inline',
+        onKeyDown: onMenuKey,
+        className: 'mf-menu',
+        style: { left: pos.left, top: pos.top, transform: 'translateY(-100%)' },
+      },
+        h('div', { className: 'mf-menu__label', 'aria-hidden': 'true' }, '数据'),
+        item(0, busy === 'sync' ? '同步中…' : '同步',
+          busy === 'sync' ? elapsed + 's' : '本机 ' + localCount + ' 条', sync,
+          { busy: busy === 'sync', title: '重扫本机 Androws 镜像：读取 App 自己保存过的课次（逐秒心率/步频/步幅）' }),
+        item(1, busy === 'cloudsync' ? '云端同步中…' : '云端全量',
+          busy === 'cloudsync' ? elapsed + 's' : '云端 ' + (cloudCount || '—') + ' 条', cloudSync,
+          { busy: busy === 'cloudsync', title: '从 hlth.io.mi.com 增量拉取全部运动 + 睡眠 + 心率 + 步数，首次稍慢、之后通常 10 秒内，不扫码' }),
+        item(2, open ? '收起面板' : '详情', open ? '已打开' : '打开', () => { if (open) closePanel(); else setOpen(true) },
+          { title: '打开数据面板：会话状态、云端汇总、记录表、一致性校验' }),
+        h('div', { style: { height: 1, background: C.line, margin: '4px 6px' }, 'aria-hidden': 'true' }),
+        cloud && cloud.logged_in
+          ? item(3, '换账号 / 重新登录', '已登录 ' + cloud.user_id, () => { setOpen(true); setLoginOpen(true) },
+              { title: '手机号 + 密码登录（换人指导时用），或清除本机登录态' })
+          : item(3, '登录小米账号', '未登录', () => { setOpen(true); setLoginOpen(true) },
+              { title: '手机号 + 密码登录，换取 miothealth serviceToken' }),
+        item(4, busy === 'cloud' ? '续期中…' : '免扫码续期',
+          busy === 'cloud' ? elapsed + 's' : (cloud && cloud.can_relogin_without_qr ? '可用' : '不可用'), relogin,
+          { busy: busy === 'cloud', title: '用本机 passToken 重新换 serviceToken，不用扫码' }),
+        item(5, showLocal ? '隐藏本机数据' : '显示本机数据', showLocal ? '当前显示' : '当前隐藏',
+          () => {
+            const v = !showLocal
+            setShowLocal(v)
+            try { localStorage.setItem('mifit.showLocal', v ? '1' : '0') } catch (e) { /* 隐私模式下写不了 */ }
+            if (!v) setTab('cloud')
+          },
+          { title: '本机镜像只存 App 自己保存过的课次；不想看就隐藏，云端全量不受影响' }),
+        cloud && cloud.logged_in
+          ? item(6, busy === 'logout' ? '清除中…' : '清除登录态', '删除本机 token', doLogout,
+              { busy: busy === 'logout', danger: true, title: '删除本机保存的 passToken / serviceToken' })
+          : null,
+      ) : null
+
+      // 不再用全屏 scrim：透明遮罩会盖住胶囊本身，点一下先命中遮罩，
+      // 表现就是「闪一下就没了」。改成 document 上的 mousedown 判断「点在不在菜单/胶囊里」。
+      // 菜单挂到 body 后位于 .mifit-root 之外，必须自带一层根节点，否则 --mf-* 变量全失效、
+      // 背景/边框都会变成 initial（表现为「菜单半透明、字压在聊天记录上」）。
+      const portalShell = (node) => h('div', { className: 'mifit-root', 'data-mifit-theme': theme }, node)
+      const menuEl = menuNode
+        ? (createPortal ? createPortal(portalShell(menuNode), document.body) : menuNode)
+        : null
+
+      const cell = (content, extra) => h('td', Object.assign({
+        style: { padding: '4px 5px', verticalAlign: 'top', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' },
+      }, extra || {}), content)
+      const numCell = (content, extra) => cell(content, Object.assign({ style: {
+        padding: '4px 5px', textAlign: 'right', fontVariantNumeric: 'tabular-nums',
+        whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis',
+      } }, extra || {}))
+
+      const detailTr = (kind) => {
+        const d = detail
+        if (!d) return null
+        const row = d.row || {}
+        const cloudHit = kind === 'cloud' ? null : rows.find((r) => rowKey(r) === rowKey(row))
+        const kcal = row.calories !== null && row.calories !== undefined && row.calories !== ''
+          ? row.calories : (cloudHit && cloudHit.calories)
+        const fields = [
+          ['距离', fmtKm(row.distance_km)],
+          ['时长', fmtDur(row.duration_s)],
+          ['配速', fmtPace(row.pace_s_per_km)],
+          ['心率', fmtHr(row.avg_hr, row.max_hr)],
+          ['步频', fmtSpm(row.cadence)],
+          ['步幅', row.stride_cm ? row.stride_cm + ' cm' : '—'],
+          ['卡路里', fmtKcal(kcal)],
+          ['总消耗', row.total_cal ? row.total_cal + ' kcal' : '—'],
+          ['步数', row.steps ? String(row.steps) : '—'],
+          ['训练效果', row.train_effect ? String(row.train_effect) : '—'],
+          ['训练负荷', row.train_load ? String(row.train_load) + (row.train_load_level ? '（' + LOAD_LEVEL[row.train_load_level] + '）' : '') : '—'],
+          ['恢复建议', row.recover_time ? row.recover_time + ' 小时' : '—'],
+          ['最大摄氧量', row.vo2_max ? String(row.vo2_max) : '—'],
+          ['活力值', row.vitality ? String(row.vitality) : '—'],
+          ['目标', row.goal_m ? fmtKm(row.goal_m / 1000) : (row.goal_s ? fmtDur(row.goal_s) : '—')],
+          ['轨迹', row.has_gpx ? (row.gpx_points || 0) + ' 点 · ' + fmtKm(row.gps_km) + (row.gps_diff_pct !== null && row.gps_diff_pct !== undefined ? '（与记录差 ' + row.gps_diff_pct + '%）' : '') : '无'],
+        ]
+        // 云端五区时长（本机逐秒也能算，但云端给的是设备口径，直接展示更好对账）。
+        const z = row.zones || {}
+        const zItems = [['热身', z.warmup, C.dim], ['燃脂', z.fatburn, C.ok], ['有氧', z.aerobic, C.accentLine], ['无氧', z.anaerobic, C.warn], ['极限', z.extreme, C.err]]
+        const zTotal = zItems.reduce((s, x) => s + (x[1] || 0), 0)
+        const samples = d.points ? seriesToSamples(d.points) : null
+        const hrChart = samples ? buildChart(samples.hr) : null
+        const paceChart = samples ? buildChart(samples.pace) : null
+        // 每公里分段：只要这一课有 1 Hz GPS 轨迹就画出来（和有没有逐秒心率无关）。
+        // App 里点开一条运动看到的每公里配速/心率就是这份，来源是导出包 GPX + 云端 1 分钟心率。
+        const splitInfo = splitsSummary(d.splits)
+        // 海拔剖面：gps 来自同一个 /activity 响应，有 km_profile 才画（室内课没有）。
+        const profileBlock = (d.gps && d.gps.available !== false && Array.isArray(d.gps.km_profile) && d.gps.km_profile.length)
+          ? h(KmProfile, { gps: d.gps }) : null
+        let splitsBlock = null
+        if (splitInfo) {
+          splitsBlock = h('div', { style: { marginTop: 8 } },
+            h('div', { style: { color: C.dim, fontSize: 11, marginBottom: 5, lineHeight: 1.6 } },
+              '每公里分段 · ' + splitInfo.n + ' 段'
+              + (splitInfo.fast && splitInfo.slow && splitInfo.fast.pace_s !== splitInfo.slow.pace_s
+                ? '（最快 ' + fmtPace(splitInfo.fast.pace_s) + '/km，最慢 ' + fmtPace(splitInfo.slow.pace_s) + '/km）' : '')
+              + '。配速来自 1 Hz GPS 轨迹；分段心率来自云端 1 分钟序列（每公里 5–7 个点）。'),
+            h('div', { style: { display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(86px, 1fr))', gap: 4 } },
+              splitInfo.cards.map((c, i) => h('div', {
+                key: i,
+                title: c.title,
+                style: { background: 'rgba(255,255,255,0.04)', borderRadius: 4, padding: '4px 5px' },
+              },
+                h('div', { style: { color: C.dim, fontSize: 10 } }, c.label),
+                h('div', { style: { fontVariantNumeric: 'tabular-nums', fontWeight: 600 } }, c.pace),
+                h('div', { style: { color: C.dim, fontSize: 10 } }, c.hr),
+                h('div', { style: { height: 3, borderRadius: 2, background: C.accentLine, opacity: 0.75, width: c.width + '%', marginTop: 3 } }))))
+          )
+        }
+        // 没有 GPS 的课次（距离 0 的 HIIT、或 App 侧没生成轨迹的户外跑）：
+        // 云端 1 分钟心率照样能画曲线、按 5 分钟切段 —— 237/237 条都有点。
+        const hr1 = Array.isArray(d.hr1) ? d.hr1 : []
+        // buildChart 吃 {x,y}，所以先过 dayHrToPoints（它同时过滤掉 bpm<25/>240 的坏点）。
+        const hr1Pts = dayHrToPoints(hr1)
+        const hr1Chart = hr1Pts.length >= 3 ? buildChart(hr1Pts, { h: 78 }) : null
+        const tsRows = Array.isArray(d.timeSplits) ? d.timeSplits : []
+        let timeSplitBlock = null
+        if (tsRows.length) {
+          const tMax = Math.max.apply(null, tsRows.map((r) => r.hr || 0))
+          const tMin = Math.min.apply(null, tsRows.map((r) => r.hr || 0))
+          timeSplitBlock = h('div', { style: { marginTop: 8 } },
+            h('div', { style: { color: C.dim, fontSize: 11, marginBottom: 5, lineHeight: 1.6 } },
+              '时间分段 · ' + tsRows.length + ' 段（每段约 5 分钟）'
+              + (tMax > tMin ? '（最高 ' + tMax + ' / 最低 ' + tMin + ' bpm）' : '')
+              + '。这次没有 GPS 轨迹，按时间切段；心率来自云端 1 分钟序列。'),
+            h('div', { style: { display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(86px, 1fr))', gap: 4 } },
+              tsRows.map((r, i) => h('div', {
+                key: i,
+                title: '第 ' + r.idx + ' 段 ' + r.from + '–' + r.to + '：均心 ' + r.hr + ' bpm（' + r.hr_min + '–' + r.hr_max + '），' + r.n + ' 个 1 分钟点',
+                style: { background: 'rgba(255,255,255,0.04)', borderRadius: 4, padding: '4px 5px' },
+              },
+                h('div', { style: { color: C.dim, fontSize: 10 } }, r.from + '–' + r.to),
+                h('div', { style: { fontVariantNumeric: 'tabular-nums', fontWeight: 600 } }, r.hr + ' bpm'),
+                h('div', { style: { color: C.dim, fontSize: 10 } }, r.hr_min + '–' + r.hr_max),
+                h('div', {
+                  style: {
+                    height: 3, borderRadius: 2, background: C.err, opacity: 0.75, marginTop: 3,
+                    width: (tMax > tMin ? 16 + ((r.hr - tMin) / (tMax - tMin)) * 84 : 50) + '%',
+                  },
+                }))))
+          )
+        }
+        let body
+        if (d.loading) {
+          body = h('div', { style: { color: C.dim, display: 'flex', alignItems: 'center', gap: 6 } },
+            h('span', { className: 'mf-spin', 'aria-hidden': 'true' }, '◌'),
+            '逐秒序列载入中…')
+        } else if (d.error) {
+          body = h('div', null,
+            h('div', { style: { color: C.err, marginBottom: 6 } }, '逐秒序列读取失败：' + d.error),
+            btn('重试读取逐秒序列', retryDetail, { title: '重新请求 /series；只读，不改任何数据' }))
+        } else if (!samples || (!samples.hr.length && !samples.pace.length)) {
+          // 没有本机逐秒：把云端能给的全画出来（1 分钟心率 / 每公里分段 / 时间分段）
+          const hasCloud = !!(splitsBlock || hr1Chart || timeSplitBlock)
+          body = h('div', null,
+            h('div', { style: { color: C.dim, lineHeight: 1.6, marginBottom: hasCloud ? 8 : 0 } },
+              hasCloud
+                ? '本机镜像没有这一课的逐秒（1 秒）序列 —— App 只落盘自己保存过的课次。下面是云端能给的全部：'
+                : '该条只有云端聚合值：本机镜像没有逐秒序列，云端也没有这一课的心率点'
+                  + (d.aggError ? '（分段读取失败：' + d.aggError + '）' : '') + '。'),
+            hr1Chart ? h('div', { style: { marginBottom: 8 } },
+              h('div', { style: { color: C.dim, fontSize: 11, marginBottom: 2 } },
+                '心率 / bpm · 云端 1 分钟 · ' + hr1.length + ' 点（' + hr1[0][0] + '–' + hr1[hr1.length - 1][0] + '）'),
+              h(Sparkline, {
+                cfg: hr1Chart, color: C.err,
+                maxLabel: '最大 ' + Math.round(hr1Chart.max) + ' bpm',
+                minLabel: '最小 ' + Math.round(hr1Chart.min) + ' bpm',
+                aria: '云端 1 分钟心率曲线，最大 ' + Math.round(hr1Chart.max) + ' bpm，最小 ' + Math.round(hr1Chart.min) + ' bpm',
+              }),
+              d.hr1Note && d.hr1Note.indexOf('邻近点') >= 0
+                ? h('div', { style: { color: C.warn, fontSize: 10, marginTop: 3, lineHeight: 1.5 } }, d.hr1Note)
+                : null) : null,
+            // 注意：splitsBlock 在 detailTr 外层统一渲染一次（见下方 return 前的 splitsBlock），
+            // 这里再放一次会重复出现两块一样的每公里分段 —— 用户截图里就是这个重复。
+            timeSplitBlock)
+        } else {
+          body = h('div', null,
+            h('div', { style: { color: C.dim, marginBottom: 6, display: 'flex', gap: 10, flexWrap: 'wrap' } },
+              h('span', null, '逐秒序列 ' + (d.samples || 0) + ' 个样本 · 每 ' + (d.step || 10) + ' 秒取 1 点'),
+              samples.pace.length === 0 ? h('span', { style: { color: C.warn } }, '缺步幅，配速曲线不可用') : null),
+            hrChart ? h('div', { style: { marginBottom: 8 } },
+              h('div', { style: { color: C.dim, fontSize: 11, marginBottom: 2 } }, '心率 / bpm'),
+              h(Sparkline, {
+                cfg: hrChart, color: C.err,
+                maxLabel: '最大 ' + Math.round(hrChart.max) + ' bpm',
+                minLabel: '最小 ' + Math.round(hrChart.min) + ' bpm',
+                aria: '心率曲线，最大 ' + Math.round(hrChart.max) + ' bpm，最小 ' + Math.round(hrChart.min) + ' bpm',
+              })) : null,
+            paceChart ? h('div', null,
+              h('div', { style: { color: C.dim, fontSize: 11, marginBottom: 2 } }, '配速 /km（越低越快）'),
+              h(Sparkline, {
+                cfg: paceChart, color: C.accentLine,
+                maxLabel: '最慢 ' + paceShort(paceChart.max) + '/km',
+                minLabel: '最快 ' + paceShort(paceChart.min) + '/km',
+                aria: '配速曲线，最快 ' + paceShort(paceChart.min) + '/km，最慢 ' + paceShort(paceChart.max) + '/km',
+              })) : null,
+            d.csv ? h('div', { style: { color: C.dim, fontSize: 10, marginTop: 4, wordBreak: 'break-all' }, title: '原始逐秒 CSV 已缓存到本机，可直接用表格软件打开' },
+              '逐秒 CSV：' + d.csv) : null)
+        }
+        return h('tr', { key: 'detail-' + d.key },
+          h('td', {
+            colSpan: 6,
+            style: {
+              padding: '8px 10px 10px', background: 'rgba(255,255,255,0.035)',
+              borderTop: '1px solid ' + C.line, whiteSpace: 'normal',
+            },
+          },
+            h('div', { style: { display: 'flex', alignItems: 'baseline', gap: 8, marginBottom: 6, flexWrap: 'wrap' } },
+              h('span', { style: { fontWeight: 600, color: C.fg } },
+                (row.date || '—') + (row.time ? ' ' + row.time : '')),
+              h('span', { style: { color: C.dim } }, typeLabel(row.type)),
+              h('span', { style: { color: C.dim, fontSize: 11, marginLeft: 'auto' } },
+                kind === 'local' ? '本机逐秒'
+                  : (hasLocalSeries(row) ? '云端聚合 + 本机逐秒'
+                    : (d.splits && d.splits.length ? '云端聚合 + 每公里分段'
+                      : (hr1.length ? '云端聚合 + 1 分钟心率' : '云端聚合')))),
+            ),
+            h('div', { style: { display: 'grid', gridTemplateColumns: 'repeat(3, minmax(0, 1fr))', gap: '5px 12px', marginBottom: 8 } },
+              fields.map((f, i) => h('div', { key: i, style: { display: 'flex', justifyContent: 'space-between', gap: 8, borderBottom: '1px dotted ' + C.line, paddingBottom: 3 } },
+                h('span', { style: { color: C.dim } }, f[0]),
+                h('span', { style: { fontVariantNumeric: 'tabular-nums', textAlign: 'right' } }, f[1])))),
+            zTotal > 0 ? h('div', { style: { marginBottom: 8 } },
+              h('div', { style: { color: C.dim, fontSize: 11, marginBottom: 3 }, title: '小米手环按储备心率划分的五区时长（设备口径，和本机逐秒统计可能有 ±1 分钟差）' },
+                '心率区间 · 共 ' + Math.round(zTotal / 60) + ' 分钟'),
+              h('div', { style: { display: 'flex', height: 8, borderRadius: 999, overflow: 'hidden', marginBottom: 4 } },
+                zItems.filter((x) => x[1]).map((x, i) => h('span', {
+                  key: i, title: x[0] + ' ' + Math.round(x[1] / 60) + ' 分钟',
+                  style: { width: (100 * x[1] / zTotal) + '%', background: x[2] },
+                }))),
+              h('div', { style: { display: 'flex', gap: 10, flexWrap: 'wrap', fontSize: 11 } },
+                zItems.filter((x) => x[1]).map((x, i) => h('span', { key: i, style: { color: C.dim } },
+                  h('span', { style: { display: 'inline-block', width: 7, height: 7, borderRadius: 2, background: x[2], marginRight: 4 } }),
+                  x[0] + ' ' + Math.round(100 * x[1] / zTotal) + '%')))) : null,
+            profileBlock,
+            splitsBlock,
+            body,
+          ))
+      }
+
+      const table = (list, kind, emptyText) => {
+        if (!list.length) {
+          return h('div', { className: 'mf-empty' }, h('div', { className: 'mf-empty__title' }, emptyText))
+        }
+        return h('div', { className: 'mf-tablewrap' },
+          h('table', {
+            className: 'mf-table',
+            'aria-label': kind === 'cloud' ? '云端运动记录' : '本机镜像运动记录',
+          },
+            h('colgroup', null, [96, 78, 86, 70, 84, 118].map((w, i) => h('col', { key: i, style: { width: w } }))),
+            h('thead', null, h('tr', { className: 'mf-head' },
+              h('th', { style: { padding: '3px 5px', fontWeight: 500, textAlign: 'left' }, 'aria-sort': sortDir === 'desc' ? 'descending' : 'ascending', title: '开始日期；点按切换排序（默认倒序）' },
+                h('button', {
+                  type: 'button',
+                  onClick: () => setSortDir((d) => (d === 'desc' ? 'asc' : 'desc')),
+                  title: '按日期排序：当前' + (sortDir === 'desc' ? '倒序' : '正序') + '，点按切换',
+                  'aria-label': '按日期排序，当前' + (sortDir === 'desc' ? '倒序' : '正序'),
+                  style: { background: 'transparent', border: 'none', padding: 0, color: 'inherit', cursor: 'pointer', font: 'inherit' },
+                }, '日期 ', h('span', { 'aria-hidden': 'true' }, sortDir === 'desc' ? '↓' : '↑'))),
+              h('th', { style: { padding: '3px 5px', fontWeight: 500 }, title: '运动类型（户外跑步 / 跑步机 / 骑行 …）' }, '类型'),
+              h('th', { style: { padding: '3px 5px', fontWeight: 500, textAlign: 'right' }, title: '距离（公里，保留两位小数）' }, '距离'),
+              h('th', { style: { padding: '3px 5px', fontWeight: 500, textAlign: 'right' }, title: '总时长，分:秒' }, '时长'),
+              h('th', { style: { padding: '3px 5px', fontWeight: 500, textAlign: 'right' }, title: '平均配速（分钟/公里）' }, '配速'),
+              h('th', { style: { padding: '3px 5px', fontWeight: 500, textAlign: 'right' }, title: '平均/最大心率（bpm）' }, '心率'),
+            )),
+            h('tbody', null, list.map((r, i) => {
+              const key = kind + ':' + (r.date || '') + ' ' + (r.time || '') + '#' + i
+              const isSel = !!(detail && detail.key === key)
+              return h(Fragment, { key },
+                h('tr', {
+                  className: 'mf-row',
+                  tabIndex: 0,
+                  role: 'row',
+                  'aria-expanded': isSel ? 'true' : 'false',
+                  title: '点击展开详情（键盘 Enter / 空格）；' + (r.date || '') + (r.time ? ' ' + r.time : ''),
+                  onClick: () => openDetail(key, r, kind),
+                  onKeyDown: (e) => {
+                    if (e.key === 'Enter' || e.key === ' ') {
+                      e.preventDefault()
+                      openDetail(key, r, kind)
+                    }
+                  },
+                  style: { borderTop: '1px solid ' + C.line },
+                },
+                  cell(h('span', null,
+                    h('span', { 'aria-hidden': 'true', style: { color: C.dim, marginRight: 4, fontSize: 10 } }, isSel ? '▾' : '▸'),
+                    r.date || '—')),
+                  cell(typeLabel(r.type), { title: r.type || '' }),
+                  numCell(fmtKm(r.distance_km)),
+                  numCell(fmtDur(r.duration_s)),
+                  numCell(fmtPace(r.pace_s_per_km)),
+                  numCell(fmtHr(r.avg_hr, r.max_hr)),
+                ),
+                isSel ? detailTr(kind) : null,
+              )
+            })),
+          ))
+      }
+
+      const rangeName = { all: '全部', '30': '30 天', '90': '90 天' }
+
+      const captchaBlock = () => capUrl ? h('div', { style: { marginBottom: 6, display: 'flex', alignItems: 'center' } },
+        h('button', {
+          type: 'button',
+          onClick: () => setCapBust((x) => x + 1),
+          title: '小米登录图形验证码 —— 看不清点一下换一张',
+          'aria-label': '图形验证码，点按换一张',
+          style: { padding: 0, border: 'none', background: 'transparent', cursor: 'pointer', lineHeight: 0 },
+        },
+          h('img', {
+            src: API + '/cloud/captcha?u=' + encodeURIComponent(capUrl) + '&n=' + capBust,
+            alt: '图形验证码，点按换一张',
+            style: { height: 34, borderRadius: 6, cursor: 'pointer' },
+          })),
+        h('input', {
+          value: cap, onChange: (e) => setCap(e.target.value), placeholder: '图中字符',
+          'aria-label': '图形验证码字符',
+          title: '照抄图片里的字符（区分大小写）',
+          className: 'mf-input is-sm',
+          style: { width: 120, marginLeft: 8 },
+        }),
+      ) : null
+
+      const panel = open ? h('div', {
+        role: 'dialog',
+        'aria-label': '小米运动健康 数据面板',
+        className: 'mf-panel',
+      },
+        // 头部常驻：无论滚到哪，✕ 与标题都在原处（固定在面板顶部，不随内容滚动）。
+        h('div', { className: 'mf-panel__head' },
+          h('div', { className: 'mf-panel__ident' },
+            h('svg', {
+              className: 'mf-panel__mark', viewBox: '0 0 20 20', width: 18, height: 18,
+              'aria-hidden': 'true', fill: 'none',
+            },
+              h('rect', { x: 2.5, y: 10.5, width: 3.4, height: 7, rx: 1.7, fill: 'currentColor', opacity: 0.45 }),
+              h('rect', { x: 8.3, y: 6, width: 3.4, height: 11.5, rx: 1.7, fill: 'currentColor' }),
+              h('rect', { x: 14.1, y: 2.5, width: 3.4, height: 15, rx: 1.7, fill: 'currentColor', opacity: 0.7 }),
+            ),
+            h('div', { className: 'mf-panel__title' },
+              h('strong', null, '小米运动健康'),
+              h('span', { className: 'mf-panel__sub' },
+                (online ? '本机镜像已连接' : '本机镜像未连接')
+                + ' · ' + (cloud ? (cloud.logged_in ? '云端已登录' : '云端未登录') : '云端状态未知')),
+            ),
+          ),
+          h('div', { className: 'mf-panel__actions' },
+            scrolled > 120 ? h('button', {
+              type: 'button', onClick: scrollTop,
+              className: 'mf-btn is-quiet is-sm',
+              title: '回到面板顶部', 'aria-label': '回到面板顶部',
+            }, '↑ 顶部') : null,
+            h('button', {
+              type: 'button',
+              onClick: closePanel,
+              className: 'mf-btn is-quiet is-icon',
+              title: '关闭面板（Esc 也可关闭）',
+              'aria-label': '关闭面板',
+            }, '✕'),
+          ),
+        ),
+
+        // 正文区独立滚动，头部因此永远可见。
+        h('div', {
+          ref: panelBodyRef,
+          onScroll: onPanelScroll,
+          className: 'mf-panel__body',
+        },
+
+        busy ? h('div', { className: 'mf-note is-live', role: 'status', 'aria-live': 'polite' },
+          h('div', { className: 'mf-note__row' },
+            h('span', { className: 'mf-spin', 'aria-hidden': 'true' }, '◌'),
+            (BUSY_LABEL[busy] || '处理中'),
+            h('span', { className: 'mf-dim' }, ' · 已用 ' + elapsed + 's')),
+          h('div', { className: 'mf-bar', 'aria-hidden': 'true' }),
+        ) : null,
+
+        h('section', { className: 'mf-card' },
+          h('div', { className: 'mf-card__head' },
+            h('strong', null, '连接'),
+            h('span', { className: 'mf-card__meta' }, '本机镜像 · 云端会话'),
+          ),
+          h('div', { className: 'mf-kv is-list' },
+            h('div', { className: 'mf-kv__row' },
+              h('span', { className: 'mf-kv__k' }, '云端会话'),
+              h('span', { className: 'mf-kv__v' },
+                cloud
+                  ? (cloud.logged_in
+                    ? h(Fragment, null, '已登录',
+                      cloud.user_id ? h('span', { className: 'mf-dim' }, ' · ' + String(cloud.user_id)) : null)
+                    : h('span', { className: 'mf-warn' }, '未登录'))
+                  : (cloudErr ? h('span', { className: 'mf-err' }, '读取失败') : '读取中…'),
+              ),
+            ),
+            showLocal ? h('div', { className: 'mf-kv__row' },
+              h('span', { className: 'mf-kv__k' }, '本机镜像'),
+              h('span', { className: 'mf-kv__v' },
+                health ? (online ? '已连接' : h('span', { className: 'mf-warn' }, '未连接')) : '读取中…',
+                online
+                  ? h('span', { className: 'mf-dim' }, ' · ' + localCount + ' 条 · 扫描 ' + (health.scan_ms || 0) + 'ms')
+                  : (health && health.error ? h('span', { className: 'mf-err' }, ' · ' + health.error) : null),
+              ),
+            ) : null,
+          ),
+          h('div', { className: 'mf-note' },
+            '本机镜像只落 App 自己保存过的课次（当前 ' + localCount + ' 条），云端有 ' + cloudCount
+            + ' 条 —— 条数少不是扫描失败。'),
+          localErr ? h('div', { className: 'mf-err' }, '本机读取失败：' + localErr) : null,
+          cloudErr ? h('div', { className: 'mf-err' }, '云端状态读取失败：' + cloudErr) : null,
+          h('div', { className: 'mf-row-actions' },
+            btn(busy === 'cloud' ? '续期中…' : '免扫码续期', relogin, { busy: busy === 'cloud', title: '用本机 passToken 重新换 serviceToken，不用扫码' }),
+            btn(loginOpen ? '收起登录' : '登录 / 换账号', () => setLoginOpen(!loginOpen), { title: '手机号 + 密码登录（换人指导时用），或清除本机登录态' }),
+          ),
+        ),
+
+        loginOpen ? h('section', { className: 'mf-card is-focus' },
+          h('div', { className: 'mf-card__head' },
+            h('strong', null, '登录小米账号'),
+            h('span', { className: 'mf-card__meta' }, '密码只用于这一次请求 · 不落盘 · 不进日志'),
+          ),
+          h('div', { className: 'mf-seg', role: 'tablist', 'aria-label': '登录方式' },
+            btn('手机号验证码', () => { setMode('sms'); setStage(''); setCapUrl(''); setNote('') },
+              { primary: mode === 'sms', title: '和小米运动健康 App 一样：填手机号 → 收短信 → 完成登录，不需要密码、不扫码' }),
+            btn('账号密码', () => { setMode('pwd'); setStage(''); setCapUrl(''); setNote('') },
+              { primary: mode === 'pwd', title: '小米账号或手机号 + 密码（密码只用于这一次请求，不落盘）' }),
+          ),
+
+          mode === 'sms' ? h('div', null,
+            h('div', { className: 'mf-note' },
+              '手机号 → 短信验证码登录（小米官方通道；验证码 10 分钟有效，只存在本机服务内存）'),
+            h('input', {
+              value: user, onChange: (e) => setUser(e.target.value), placeholder: '手机号，如 13800000000',
+              type: 'tel', inputMode: 'tel', autoComplete: 'tel', 'aria-label': '手机号',
+              title: '填手机号即可，服务会自动补 +86',
+              className: 'mf-input',
+            }),
+            captchaBlock(),
+            stage === 'code' ? h('input', {
+              value: smsCode, onChange: (e) => setSmsCode(e.target.value), placeholder: '6 位短信验证码',
+              inputMode: 'numeric', autoComplete: 'one-time-code', 'aria-label': '短信验证码',
+              title: '短信里的 6 位数字',
+              onKeyDown: (e) => { if (e.key === 'Enter' && !busy) doSmsVerify() },
+              className: 'mf-input',
+            }) : null,
+            masked ? h('div', { className: 'mf-dim' }, '号码尾号：' + masked) : null,
+            h('div', { className: 'mf-row-actions' },
+              btn(busy === 'sms' ? '发送中…' : (capUrl ? '带验证码发送' : '发送验证码'), doSmsSend,
+                { busy: busy === 'sms', primary: !capUrl, title: '让小米给这个号发一条登录短信；若弹出图形验证码，先填图里的字符' }),
+              stage === 'code' ? btn(busy === 'smsv' ? '登录中…' : '完成登录', doSmsVerify,
+                { busy: busy === 'smsv', primary: true, title: '提交短信验证码，成功后自动保存本机登录态' }) : null,
+              btn('清除登录态', doLogout, { busy: busy === 'logout', title: '删除本机保存的 passToken / serviceToken（换人时用）' }),
+            ),
+          ) : h('div', null,
+            h('div', { className: 'mf-note' }, '手机号 / 小米账号 + 密码（密码只用于这一次请求，不落盘、不进日志）'),
+            h('input', {
+              value: user, onChange: (e) => setUser(e.target.value), placeholder: '手机号或邮箱',
+              autoComplete: 'username', 'aria-label': '手机号或小米账号',
+              className: 'mf-input',
+            }),
+            h('input', {
+              value: pwd, onChange: (e) => setPwd(e.target.value), type: 'password', placeholder: '密码',
+              autoComplete: 'current-password', 'aria-label': '密码',
+              onKeyDown: (e) => { if (e.key === 'Enter' && !busy) doLogin() },
+              className: 'mf-input',
+            }),
+            captchaBlock(),
+            h('div', { className: 'mf-row-actions' },
+              btn(busy === 'login' ? '登录中…' : '登录', doLogin, { busy: busy === 'login', primary: true, title: '用账号密码登录小米，换取 miothealth serviceToken' }),
+              btn('清除登录态', doLogout, { busy: busy === 'logout', title: '删除本机保存的 passToken / serviceToken' }),
+            ),
+          ),
+        ) : null,
+
+        snap ? h('section', { className: 'mf-card' },
+          h('div', { className: 'mf-card__head' },
+            h('strong', { title: '云端 = hlth.io.mi.com 官方接口' }, '云端数据'),
+            h('span', { className: 'mf-card__meta' }, 'hlth.io.mi.com · ' + (snap.last_sync ? new Date(snap.last_sync * 1000).toLocaleTimeString() : '尚未同步')),
+          ),
+          h('div', { className: 'mf-kpis' },
+            statCell('运动', (snap.activities || 0) + ' 条', (snap.first_date || '—') + ' → ' + (snap.last_date || '—'), '时间段内全部运动条数'),
+            statCell('睡眠', (snap.sleep_7d_h || '—') + ' h', '28 天 ' + (snap.sleep_28d_h || '—') + ' h · ' + (snap.sleep_nights || 0) + ' 晚', '近 7 天平均睡眠时长（不含清醒）'),
+            statCell('静息心率', (snap.resting_hr_7d || '—') + ' bpm', '28 天 ' + (snap.resting_hr_28d || '—') + ' bpm · 步 ' + Math.round(snap.steps_7d || 0), '近 7 天平均静息心率'),
+          ),
+          // 第二行：官方导出包才有的三类数据（云端聚合没有）
+          h('div', { className: 'mf-kpis' },
+            statCell('睡眠结构', (snap.sleep_deep_28d_pct || '—') + '% 深',
+              'REM ' + (snap.sleep_rem_28d_pct || '—') + '% · 清醒 ' + (snap.sleep_awake_28d_pct || '—') + '%',
+              '近 28 天分期占比（分母=睡着时长，不含清醒）；' + (snap.sleep_staged_nights || 0) + ' 晚有分期'),
+            statCell('GPS 轨迹', (snap.gpx_tracks || 0) + ' 条',
+              (snap.gpx_points || 0).toLocaleString() + ' 个点',
+              '官方导出包里的 GPX，1 Hz 采样；点开可看每公里分段'),
+            statCell('周负荷', snap.week_load_sum !== null && snap.week_load_sum !== undefined ? String(Math.round(snap.week_load_sum)) : '—',
+              '累计 ' + (snap.load_days || 0) + ' 天',
+              '小米 wtl_sum：滚动 7 天训练负荷之和（不是自然周）'),
+          ),
+          // 第三行：心率变异代理（1 分钟心率算的，不是 R-R 间期的真 HRV）
+          snap.hrv_proxy_nights ? h('div', { className: 'mf-kpis' },
+            statCell('心率变异代理', snap.hrv_rmssd_proxy_7d !== null && snap.hrv_rmssd_proxy_7d !== undefined ? String(snap.hrv_rmssd_proxy_7d) : '—',
+              '28 天 ' + (snap.hrv_rmssd_proxy_28d === null || snap.hrv_rmssd_proxy_28d === undefined ? '—' : snap.hrv_rmssd_proxy_28d)
+                + ' · ' + (snap.hrv_proxy_nights || 0) + ' 晚',
+              '睡眠期相邻分钟心率的均方根差（RMSSD 代理）。'
+                + '真 HRV 要逐拍 R-R 间期，这里只有 1 分钟均值，'
+                + '所以绝对值不可与文献 RMSSD 比较，只看自己的趋势'),
+            statCell('睡眠均心', (snap.hrv_sleep_hr_7d === null || snap.hrv_sleep_hr_7d === undefined ? '—' : snap.hrv_sleep_hr_7d) + ' bpm',
+              '28 天 ' + (snap.hrv_sleep_hr_28d === null || snap.hrv_sleep_hr_28d === undefined ? '—' : snap.hrv_sleep_hr_28d) + ' bpm',
+              '睡着期间的平均心率（1 分钟点求均值）。比 28 天均值高 3 bpm 以上算恢复不足的信号'),
+            statCell('直立反应', (snap.hrv_orthostatic_7d === null || snap.hrv_orthostatic_7d === undefined ? '—' : snap.hrv_orthostatic_7d) + ' bpm',
+              '28 天 ' + (snap.hrv_orthostatic_28d === null || snap.hrv_orthostatic_28d === undefined ? '—' : snap.hrv_orthostatic_28d) + ' bpm',
+              '醒后 30 分钟均值 − 睡眠均值。正常 15–25；明显变大说明起身时心率冲得高（脱水/疲劳/睡眠不足）'),
+          ) : null,
+          // 第四行：云端 13 个可用 key 的落盘量（2026-11-17 二轮补齐 steps/calories/intensity/stand/vo2max/load/vitality）
+          snap.fine_keys ? h('div', { className: 'mf-card__foot' },
+            h('div', { className: 'mf-card__title',
+              title: '云端所有能拿到数据的 key 与已落盘行数。剩下 67 个 key（HRV、睡眠明细、体温、呼吸率、跑姿等）服务端返回空数组，就是没有' },
+              '云端数据面 · ' + Object.keys(snap.fine_keys).length + ' 类'),
+            h('div', { className: 'mf-chips' },
+              Object.keys(snap.fine_keys).map((k, i) => h('span', {
+                key: i,
+                className: 'mf-tag',
+                title: k + '：' + snap.fine_keys[k].toLocaleString() + ' 行（已落盘到 cloud_finest/）',
+              }, k + ' ' + snap.fine_keys[k].toLocaleString()))),
+            snap.single_hr_note ? h('div', { className: 'mf-note is-tight' }, snap.single_hr_note) : null,
+          ) : null,
+        ) : snapErr ? h('div', { className: 'mf-errbox' },
+          '云端汇总读取失败：' + snapErr,
+          h('div', { className: 'mf-row-actions' }, btn('重试', load, { title: '重新读取云端汇总；不会触发云端同步' })))
+          : loading ? h('div', { style: { color: C.dim, marginBottom: 10, display: 'flex', alignItems: 'center', gap: 6 }, role: 'status' },
+            h('span', { className: 'mf-spin', 'aria-hidden': 'true' }, '◌'), '云端汇总载入中…') : null,
+
+        // ---- 「这一天」：1 分钟心率曲线 + 睡眠分期色带 + 静息心率 + 当天课次 ----
+        // 云端最细粒度就是 1 分钟；逐秒只在「本机镜像」里，所以这里标题写明粒度，避免误解。
+        h('section', { className: 'mf-card' },
+          h('div', { className: 'mf-card__head' },
+            h('strong', { className: 'mf-card__title', title: '云端 1 分钟心率 + 睡眠分期 + 静息心率 + 当天课次' }, '这一天'),
+            h('span', { className: 'mf-card__meta', title: '云端心率原始粒度 1 分钟；1 秒级只有本机 record 能给' },
+              snap && snap.hr_1min_points ? snap.hr_1min_points.toLocaleString() + ' 点 / ' + snap.hr_1min_days + ' 天' : ''),
+          ),
+          h('div', { className: 'mf-row-actions', style: { marginTop: 0, marginBottom: 8, flexWrap: 'wrap' } },
+            btn('‹', () => setDayDate((d) => shiftDate(d || dayDate, -1)), { title: '前一天' }),
+            h('input', {
+              value: dayDate, onChange: (e) => setDayDate(e.target.value.trim()),
+              type: 'date', 'aria-label': '选择日期',
+              title: '选一天，看当天的 1 分钟心率曲线与睡眠分期',
+              className: 'mf-input is-sm',
+              style: { width: 128 },
+            }),
+            btn('›', () => setDayDate((d) => shiftDate(d || dayDate, 1)), { title: '后一天' }),
+            dayData ? btn('导出 CSV', () => {
+              const ok = downloadText('mifit-' + dayDate + '.csv', dayCsv(dayData, dayDate), 'text/csv')
+              setToast({ text: ok ? '已导出 ' + dayDate + ' 的 CSV' : '导出失败：当前环境不支持本地下载', kind: ok ? 'ok' : 'err', at: Date.now() })
+            }, { small: true, title: '把这一天的心率（1 分钟一点）与睡眠分期导出为 CSV，本地生成、不上传' }) : null,
+            dayLoading ? h('span', { className: 'mf-dim', role: 'status' }, '载入中…') : null,
+          ),
+
+          dayErr ? h('div', { style: { color: C.err, lineHeight: 1.5 } },
+            '这一天读取失败：' + dayErr,
+            h('span', { style: { marginLeft: 6 } }, btn('重试', () => loadDay(dayDate), { title: '重新读取这一天' }))) : null,
+
+          dayData ? (function () {
+            const hrPts = dayHrToPoints(dayData.hr && dayData.hr.points)
+            const hrCfg = buildChart(hrPts, { h: 78 })
+            const tl = stageTimeline(dayData.sleep_stages)
+            const acts = dayData.activities || []
+            return h('div', null,
+              hrCfg ? h('div', { style: { marginBottom: 8 } },
+                h('div', { style: { color: C.dim, fontSize: 11, marginBottom: 2 } },
+                  '心率 / bpm · ' + hrPts.length + ' 点（每分钟一点）'),
+                h(Sparkline, {
+                  cfg: hrCfg, color: C.err,
+                  maxLabel: '最大 ' + Math.round(hrCfg.max) + ' bpm',
+                  minLabel: '最小 ' + Math.round(hrCfg.min) + ' bpm',
+                  aria: '当天心率曲线，最大 ' + Math.round(hrCfg.max) + '，最小 ' + Math.round(hrCfg.min) + ' bpm',
+                })) : h('div', { style: { color: C.dim, marginBottom: 8 } },
+                '这一天没有心率点（手环没戴或没同步）。'),
+
+              tl ? h('div', { style: { marginBottom: 8 } },
+                h('div', { style: { color: C.dim, fontSize: 11, marginBottom: 3 }, title: '按真实钟点定位；一天可能有多个 session（含午睡）' },
+                  '睡眠分期 · ' + tl.total_min + ' 分钟（' + tl.clock[0] + ' → ' + tl.clock[1] + '）'),
+                h('div', { style: { display: 'flex', height: 12, borderRadius: 4, overflow: 'hidden', marginBottom: 4, border: '1px solid ' + C.line } },
+                  tl.items.map((x, i) => h('span', {
+                    key: i, title: x.title,
+                    style: { width: x.width + '%', background: x.color, display: 'inline-block' },
+                  }))),
+                h('div', { style: { display: 'flex', gap: 10, flexWrap: 'wrap', fontSize: 11 } },
+                  tl.legend.map((x, i) => h('span', { key: i, style: { color: C.dim }, title: x.state + ' 共 ' + x.min + ' 分钟' },
+                    h('span', { 'aria-hidden': 'true', style: { display: 'inline-block', width: 7, height: 7, borderRadius: 2, background: x.color, marginRight: 4 } }),
+                    x.state + ' ' + x.min + '′ · ' + x.pct + '%')))) : h('div', { style: { color: C.dim, marginBottom: 8 } },
+                '这一晚没有分期数据（只有总时长）。'),
+
+              h('div', { style: { display: 'flex', gap: 14, flexWrap: 'wrap', fontSize: 12, marginBottom: acts.length ? 8 : 0 } },
+                h('span', { style: { color: C.dim } }, '静息心率 ',
+                  h('span', { style: { color: C.fg, fontVariantNumeric: 'tabular-nums' } },
+                    dayData.resting_hr !== null && dayData.resting_hr !== undefined ? dayData.resting_hr + ' bpm' : '—')),
+                h('span', { style: { color: C.dim } }, '课次 ',
+                  h('span', { style: { color: C.fg } }, acts.length + ' 条')),
+              ),
+
+              acts.length ? h('div', null,
+                acts.map((a, i) => h('div', { key: i, style: { display: 'flex', gap: 10, flexWrap: 'wrap', fontSize: 12, padding: '3px 0', borderTop: '1px dotted ' + C.line } },
+                  h('span', { style: { color: C.dim } }, a.time || ''),
+                  h('span', null, typeLabel(a.type)),
+                  h('span', { style: { fontVariantNumeric: 'tabular-nums' } }, fmtKm(a.distance_km)),
+                  h('span', { style: { fontVariantNumeric: 'tabular-nums' } }, fmtDur(a.duration_s)),
+                  h('span', { style: { fontVariantNumeric: 'tabular-nums' } }, fmtPace(a.pace_s_per_km)),
+                  h('span', { style: { fontVariantNumeric: 'tabular-nums', color: C.dim } }, fmtHr(a.avg_hr, a.max_hr))))) : null,
+
+              // GPS 轨迹：官方导出包里的 1 Hz 经纬度，离线画成折线（不请求任何地图瓦片）。
+              (function () {
+                const tp = trackPath(dayData.track && dayData.track.points, { w: 520, h: 150 })
+                if (!tp) return null
+                return h('div', { style: { marginTop: 8 } },
+                  h('div', { style: { color: C.dim, fontSize: 11, marginBottom: 2 }, title: '来自官方导出包的 GPX，1 Hz；形状等比，不带地图底图' },
+                    'GPS 轨迹 · ' + tp.n + ' 点 · 南北 ' + (tp.latSpan * 111).toFixed(2) + ' km / 东西 '
+                    + (tp.lonSpan * 111 * Math.cos((28 * Math.PI) / 180)).toFixed(2) + ' km'),
+                  h('svg', {
+                    viewBox: '0 0 ' + tp.W + ' ' + tp.H, width: tp.W, height: tp.H, role: 'img',
+                    'aria-label': '当天 GPS 轨迹，' + tp.n + ' 个点',
+                    style: { display: 'block', width: '100%', maxWidth: tp.W, height: 'auto', border: '1px solid ' + C.line, borderRadius: 6 },
+                  },
+                    h('title', null, '当天 GPS 轨迹，' + tp.n + ' 个点'),
+                    h('path', { d: tp.d, fill: 'none', stroke: C.accentLine, strokeWidth: 1.4, strokeLinejoin: 'round', strokeLinecap: 'round' }),
+                    h('circle', { cx: tp.start.x, cy: tp.start.y, r: 3, fill: C.ok }),
+                    h('circle', { cx: tp.end.x, cy: tp.end.y, r: 3, fill: C.err })))
+              })(),
+            )
+          })() : null,
+        ),
+
+        note ? h('div', {
+          role: 'status', 'aria-live': 'polite',
+          style: { color: noteColor, marginBottom: 8, lineHeight: 1.5, whiteSpace: 'normal' },
+        }, note) : null,
+
+        h('div', { style: { borderTop: '1px solid ' + C.line, paddingTop: 8 } },
+          h('div', { style: { display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: 6, flexWrap: 'wrap', gap: 6 } },
+            h('div', { style: { display: 'flex', gap: 8, alignItems: 'center' } },
+              h('div', { className: 'mf-seg', role: 'group', 'aria-label': '数据来源' },
+                btn('云端 ' + cloudCount + ' 条', () => setTab('cloud'), { primary: tab === 'cloud', title: '显示 hlth.io.mi.com 的全历史（推荐）' }),
+                showLocal ? btn('本机 ' + localCount + ' 条', () => setTab('local'), { primary: tab === 'local', title: '显示本机镜像里 App 保存过的课次' }) : null,
+              ),
+              loading ? h('span', { className: 'mf-dim', role: 'status' }, '刷新中…') : null,
+            ),
+            btn(busy === 'check' ? '校验中…' : '校验一致性', runCheck, { busy: busy === 'check', title: '把本机逐秒统计的均值与云端聚合值逐条对照' }),
+            btn('复制摘要', () => {
+              const lines = ['# 小米运动健康 · 摘要', '- 生成时间：' + new Date().toLocaleString()]
+              const svc = scope && scope.service
+              if (svc) lines.push('- 本机服务：' + (svc.up ? '运行中' : svc.state + (svc.reason ? '（' + svc.reason + '）' : '')))
+              lines.push('- 云端记录：' + cloudCount + ' 条' + (rowsTotal > rows.length ? '（当前载入 ' + rows.length + ' 条）' : ''))
+              if (showLocal) lines.push('- 本机镜像：' + localCount + ' 条')
+              if (dayData) {
+                const hrN = dayData.hr && Array.isArray(dayData.hr.points) ? dayData.hr.points.length : 0
+                const stN = Array.isArray(dayData.sleep_stages) ? dayData.sleep_stages.length : 0
+                lines.push('- 这一天 ' + dayDate + '：心率 ' + hrN + ' 点，睡眠 ' + stN + ' 段')
+              }
+              const text = lines.join('\n')
+              const done = (ok) => setToast({ text: ok ? '摘要已复制到剪贴板' : '复制失败：浏览器没有授权剪贴板', kind: ok ? 'ok' : 'err', at: Date.now() })
+              try {
+                if (navigator.clipboard && navigator.clipboard.writeText) {
+                  navigator.clipboard.writeText(text).then(() => done(true)).catch(() => done(false))
+                  return
+                }
+              } catch (e) { /* 不支持就报错，不静默 */ }
+              done(false)
+            }, { title: '把当前状态拼成 Markdown 摘要，复制到剪贴板' }),
+          ),
+
+          (tab === 'cloud') ? h('div', {
+            style: { display: 'flex', alignItems: 'center', gap: 6, marginBottom: 6, flexWrap: 'wrap' },
+            role: 'group', 'aria-label': '云端记录日期范围筛选',
+          },
+            h('span', { className: 'mf-dim' }, '日期范围'),
+            h('div', { className: 'mf-seg', role: 'group', 'aria-label': '云端记录日期范围筛选' },
+              ['all', '30', '90'].map((k) => btn(rangeName[k], () => setRange(k), {
+                key: 'range-' + k,
+                primary: range === k,
+                title: k === 'all' ? '不按日期过滤（载入范围内）' : '只显示最近 ' + k + ' 天的记录',
+              })),
+            ),
+            h('span', { style: { color: C.dim, marginLeft: 'auto', fontSize: 11 }, title: '已一次性载入全部记录，筛选在本地做' },
+              '已载入 ' + rows.length + (rowsTotal > rows.length ? ' / ' + rowsTotal : '') + ' 条'),
+          ) : null,
+
+          (tab === 'cloud' && rowsErr) ? h('div', { style: { color: C.err, marginBottom: 6, lineHeight: 1.5 } },
+            '云端列表读取失败：' + rowsErr,
+            rows.length ? h('span', { style: { color: C.dim } }, '（下面是上次载入的数据）') : null,
+            h('span', { style: { marginLeft: 6 } }, btn('重试', load, { title: '重新读取云端列表；不会触发云端同步' }))) : null,
+
+          (tab === 'local' && localErr) ? h('div', { style: { color: C.err, marginBottom: 6, lineHeight: 1.5 } },
+            '本机读取失败：' + localErr,
+            local.length ? h('span', { style: { color: C.dim } }, '（下面是上次载入的数据）') : null,
+            h('span', { style: { marginLeft: 6 } }, btn('重试', load, { title: '重新读取本机镜像；不会触发重新扫描' }))) : null,
+
+          (tab === 'local' && local.length > 0 && health && health.records > local.length) ? h('div', {
+            style: { color: C.dim, marginBottom: 6, lineHeight: 1.5 },
+            title: '/cloud/check 只返回本机与云端能配对的课次，未配对的不会出现在表格里',
+          }, '本机扫描到 ' + health.records + ' 条，表格只显示能在云端配对的 ' + local.length + ' 条。') : null,
+
+          tab === 'cloud'
+            ? (loading && !rows.length
+              ? h('div', { style: { color: C.dim, padding: '6px 2px' }, role: 'status' },
+                  h('span', { className: 'mf-spin', 'aria-hidden': 'true', style: { marginRight: 6 } }, '◌'), '云端记录载入中…')
+              : table(cloudView, 'cloud', rowsErr
+                ? '云端列表读取失败，上方有错误说明和重试。'
+                : range === 'all'
+                  ? '云端还没有数据：点「云端全量」拉一次'
+                  : '所选日期范围内没有记录，点「全部」看看'))
+            : (loading && !local.length
+              ? h('div', { style: { color: C.dim, padding: '6px 2px' } }, '本机记录载入中…')
+              : table(localView, 'local', localErr
+                ? '本机记录读取失败，上方有错误说明和重试。'
+                : health && health.records > local.length
+                  ? '本机扫描到 ' + health.records + ' 条，但没有能在云端配对的记录（/cloud/check 只返回配对记录）'
+                  : '本机镜像没有记录：先在 App 里同步手环，再点「同步」')),
+
+          tab === 'cloud' && cloudFiltered.length > 0 ? h('div', {
+            style: { display: 'flex', alignItems: 'center', gap: 8, marginTop: 6, flexWrap: 'wrap' },
+          },
+            cloudView.length < cloudFiltered.length
+              ? btn('显示更多（+' + Math.min(60, cloudFiltered.length - cloudView.length) + '）',
+                  () => setVisibleCount((c) => Math.min(c + 60, cloudFiltered.length)),
+                  { title: '每次多显示 60 行；全部 ' + cloudFiltered.length + ' 条都在本地，可一直展开到底' })
+              : null,
+            h('span', { style: { color: C.dim, fontSize: 11 } },
+              '已显示 ' + cloudView.length + ' / ' + cloudFiltered.length + ' 条'
+              + (range === 'all' ? '' : '（' + rangeName[range] + '内）')
+              + (rowsTotal > rows.length ? ' · 已载入 ' + rows.length + ' 条，云端共 ' + rowsTotal + ' 条' : '')),
+          ) : null,
+        ),
+
+        check && check.pairs ? h('div', { style: { marginTop: 10, borderTop: '1px solid ' + C.line, paddingTop: 8 } },
+          h('div', { style: { color: C.dim, marginBottom: 4 } }, '数据一致性（本机逐秒统计 vs 云端聚合）'),
+          check.pairs.length === 0
+            ? h('div', { style: { color: C.dim } }, '本机与云端没有可配对的课次（App 还没把这次记录落盘）')
+            : h('div', null, check.pairs.map((p, i) => {
+              const keys = Object.keys(p.diff || {})
+              return h('div', { key: i, style: { marginBottom: 3 } },
+                p.key + ' · ',
+                keys.length === 0
+                  ? h('span', { style: { color: C.ok } }, '一致')
+                  : h('span', { style: { color: C.warn } }, keys.map((k) => k + ' 本机 ' + p.diff[k][0] + ' / 云端 ' + p.diff[k][1]).join('；')),
+              )
+            })),
+          h('div', { style: { color: C.dim, marginTop: 4, lineHeight: 1.5 } }, check.note || ''),
+        ) : null,
+
+        h('div', { style: { marginTop: 10, color: C.dim, lineHeight: 1.6 } },
+          '数据来源：hlth.io.mi.com 官方接口（运动 / 睡眠 / 静息心率 / 步数全历史），本机镜像只补逐秒细节。',
+          '「云端全量」是增量刷新，不扫码、不导出、不抢焦点。',
+        ),
+        ),
+      ) : null
+
+      const busyToast = busy
+        ? (BUSY_LABEL[busy] || '处理中')
+        : (toast ? toast.text : '')
+      const toastKind = busy ? 'info' : (toast ? toast.kind : 'info')
+      const toastColor = toastKind === 'err' ? C.err : toastKind === 'ok' ? C.ok : toastKind === 'warn' ? C.warn : C.dim
+      const toastNode = (!open && busyToast) ? h('div', {
+        ref: toastRef,
+        role: 'status', 'aria-live': 'polite', 'data-mifit-toast': '1',
+        title: busy ? '' : (toastPin ? '已固定：点别处或按 Esc 关闭' : '点击固定，否则 3 秒后自动消失'),
+        onMouseDown: (e) => e.stopPropagation(),
+        onClick: (e) => { e.stopPropagation(); if (!busy) setToastPin(true) },
+        className: 'mf-toast',
+        'data-tone': toastKind,
+        'data-pinned': toastPin ? '1' : undefined,
+        'data-busy': busy ? '1' : undefined,
+        style: { right: toastPos.right, bottom: toastPos.bottom },
+      },
+        busy ? h('div', { className: 'mf-toast__row' },
+          h('span', { className: 'mf-spin', 'aria-hidden': 'true' }, '◌'),
+          h('span', { className: 'mf-toast__text' }, busyToast,
+            h('span', { className: 'mf-toast__age' }, ' · 已用 ' + elapsed + 's'))) : h('div', {
+          className: 'mf-toast__row',
+        },
+          h('span', { className: 'mf-toast__dot', 'aria-hidden': 'true' }),
+          h('span', { className: 'mf-toast__text' }, busyToast),
+          toastPin ? h('button', {
+            type: 'button', 'aria-label': '关闭提示',
+            className: 'mf-toast__close',
+            onClick: (e) => { e.stopPropagation(); setToastPin(false); setToast(null) },
+          }, '✕') : null,
+        ),
+        busy ? h('div', { className: 'mf-bar', 'aria-hidden': 'true' }) : null,
+      ) : null
+      // 外壳 composer 容器带 transform，里面的 fixed 会以它为包含块 —— 和菜单一样挂到 body，
+      // 才能真正按视口定位（不然 bottom 是相对 composer 量出来的，必然压住输入框）。
+      const toastEl = toastNode && createPortal ? createPortal(portalShell(toastNode), document.body) : toastNode
+
+      return h('div', {
+        className: 'mifit-root',
+        'data-mifit-theme': theme,
+        style: { display: 'flex', flexDirection: 'column', alignItems: 'flex-end', gap: 8 },
+      },
+        h('style', null, CSS),
+        toastEl, menuEl, chip, panel,
+      )
+    }
+
+    // 给验收脚本一个纯函数入口（不参与运行时渲染，也不污染 React 树）。
+    try {
+      if (typeof window !== 'undefined') {
+        window.__mifitPure = {
+          fmtKm, fmtDur, fmtPace, fmtHr, fmtSpm, fmtKcal,
+          filterByRange, sortByDate, seriesToSamples, buildChart, typeLabel,
+          dayHrToPoints, stageTimeline, shiftDate, clockLabel, parseClock, trackPath,
+          splitsSummary, kmProfileModel, gradeTone,
+      toCsv, dayCsv,
+        }
+        // 组件也给验收脚本一份：react-dom/server 直接渲染字符串，不必开整个面板。
+        window.__mifitComponents = { KmProfile, Sparkline }
+      }
+    } catch (e) { /* 只读环境忽略 */ }
+
+    return {
+      inject: ['slots'],
+      apply(ctx) {
+        // 只登记「怎么取」，不立刻取值：uiWorkspace 在 apply 阶段常常还没就绪。
+        wsRef = () => {
+          try { return ctx.get('uiWorkspace') } catch (e) { return null }
+        }
+        ctx.slots.inject('conversation.composer.dock', () => ctx.slots.register({
+          name: 'conversation.composer.dock', id: 'mifit-connector', order: 20,
+        }, Connector))
+      },
+    }
+  },
+})
