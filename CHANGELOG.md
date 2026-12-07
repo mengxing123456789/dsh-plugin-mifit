@@ -1,6 +1,14 @@
-# 更新日志
+﻿# 更新日志
 
 遵循 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/) 与[语义化版本](https://semver.org/lang/zh-CN/)。
+
+## [1.2.0] — 2026-12-07
+
+### 修复
+- **界面完全不渲染（胶囊消失）**：DSH 按包名定位客户端 bundle，profile 里以 `@local/dsh-plugin-mifit` 安装、而 `package.json` 的 `name` 是 `dsh-plugin-mifit`，两者对不上时宿主静默跳过客户端半边（控制台无报错，后端路由照常可用）。README 故障排查新增该现象与处理方式，`cordis.patch.yml` 的 bundle 行名同步为 `dsh-plugin-mifit`。
+
+### 文档
+- 故障排查补「服务接口能用但界面没有胶囊」「改了 client.js 没变化」两条。
 
 ## [1.1.0] — 2026-12-07
 

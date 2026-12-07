@@ -262,6 +262,9 @@ Windows PowerShell 里把 `export` 换成 `$env:MIFIT_TEST_DEPS = "file:///C:/de
 | `autostart_off` | 设了 `MIFIT_AUTOSTART=0` | 自己跑：`python mifit_mcp.py --http 8788` |
 | 同步报 401 且续期失败 | `passToken` 也过期了 | 菜单里「换账号 / 重新登录」 |
 | 本机 MP3 被下载管理器抢走 | 浏览器接管了回环请求 | 把 `127.0.0.1` 加进下载管理器的例外列表 |
+| 服务接口能用，但界面里没有胶囊 | profile 里的安装名与 `package.json` 的 `name` 不一致（DSH 按**包名**定位客户端 bundle，对不上就静默跳过，不报错） | 两边统一成同一个名字（例如都叫 `dsh-plugin-mifit`），插件的 `cordis.patch.yml` 里 `name:` 也同步，然后重启 DSH |
+| 改了 `client.js` 界面没变化 | 客户端 bundle 在启动时合成 | 先刷新页面；仍无变化就重启 DSH |
+| 插件在插件列表可见、后端路由正常，前端就是不渲染 | 同上（包名 / bundle 行名不一致），控制台不会报错 | 见上一条 |
 
 ---
 
