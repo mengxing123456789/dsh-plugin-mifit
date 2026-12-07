@@ -86,6 +86,18 @@ node selfcheck.mjs                         # 端到端自检（需要 DSH 在跑
 
 ## 七、用 GitHub Packages 装（不 clone 仓库）
 
+GitHub 的 npm 源对任何包（包括 public）都要认证。先给一个 PAT（勾 `read:packages`），再二选一：
+
+```powershell
+# C1. 一次性登录
+npm login --registry=https://npm.pkg.github.com
+
+# C2. 或写进 ~/.npmrc（GitHub Actions 里就是这种）
+#    //npm.pkg.github.com/:_authToken=${GITHUB_TOKEN}
+```
+
+然后安装（插件已由 Actions 在打 `v*` tag 时自动发布，当前 1.3.3）：
+
 ```powershell
 npm install @mengxing123456789/dsh-plugin-mifit --registry=https://npm.pkg.github.com
 ```

@@ -179,6 +179,10 @@ cd dsh-plugin-mifit
 git clone https://github.com/mengxing123456789/dsh-plugin-mifit.git \
   "$HOME/.dsh/plugins/dsh-plugin-mifit"
 # C. GitHub Packages（不需要 clone 仓库，仓库的 Actions 在打 tag 时自动发包）
+# C. GitHub Packages（不需要 clone 仓库；包已由 Actions 在打 tag 时自动发布）
+#    GitHub 的 npm 源任何包（含 public）都要认证，二选一：
+#    C1. 一次性登录：npm login --registry=https://npm.pkg.github.com（用户名 + PAT，勾 read:packages）
+#    C2. 写进 ~/.npmrc：//npm.pkg.github.com/:_authToken=${GITHUB_TOKEN}
 npm i @mengxing123456789/dsh-plugin-mifit --registry=https://npm.pkg.github.com
 ```
 
