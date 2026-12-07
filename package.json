@@ -1,74 +1,74 @@
 {
-  "name": "dsh-plugin-mifit",
-  "version": "1.1.0",
-  "type": "module",
-  "description": "小米运动健康（Mi Fitness）连接器：在 DeepSeek Harness 对话界面里看运动记录、逐秒心率、睡眠分期、GPS 轨迹与海拔剖面，一键同步云端并免扫码续期登录态",
-  "keywords": [
-    "dsh",
-    "dsh-plugin",
-    "deepseek-harness",
-    "xiaomi",
-    "mi-fitness",
-    "mifit",
-    "health",
-    "fitness",
-    "gps",
-    "sleep"
-  ],
-  "license": "MIT",
-  "author": {
-    "name": "mengxing123456789",
-    "url": "https://github.com/mengxing123456789"
-  },
-  "homepage": "https://github.com/mengxing123456789/dsh-plugin-mifit#readme",
-  "repository": {
-    "type": "git",
-    "url": "git+https://github.com/mengxing123456789/dsh-plugin-mifit.git"
-  },
-  "bugs": {
-    "url": "https://github.com/mengxing123456789/dsh-plugin-mifit/issues"
-  },
-  "engines": {
-    "node": ">=20.0.0",
-    "dsh": ">=0.2.2-rc.3 <0.3.0"
-  },
-  "exports": {
-    ".": "./index.js",
-    "./client": "./client.js",
-    "./selfcheck": "./selfcheck.mjs",
-    "./package.json": "./package.json",
-    "./locale/*.json": "./locale/*.json",
-    "./icon": "./icon.svg"
-  },
-  "files": [
-    "index.js",
-    "client.js",
-    "selfcheck.mjs",
-    "cordis.patch.yml",
-    "config.example.json",
-    "locale/*.json",
-    "icon.svg",
-    "docs",
-    "README.md",
-    "LICENSE"
-  ],
-  "scripts": {
-    "check": "node --check index.js && node --check client.js",
-    "selfcheck": "node selfcheck.mjs",
-    "test:profile": "node test_profile.mjs",
-    "test:toast": "node test_toast.mjs"
-  },
-  "dsh": {
-    "bundle": {
-      "patch": "./cordis.patch.yml"
-    },
-    "client": {
-      "platform": "web",
-      "immediately": true,
-      "inject": [
-        "@deepseek-ai/dsh-client-ui-conversation",
-        "@deepseek-ai/dsh-client-ui-workspace"
-      ]
-    }
-  }
+    "name":  "dsh-plugin-mifit",
+    "version":  "1.1.0",
+    "type":  "module",
+    "description":  "小米运动健康（Mi Fitness）连接器：在 DeepSeek Harness 对话界面里看运动记录、逐秒心率、睡眠分期、GPS 轨迹与海拔剖面，一键同步云端并免扫码续期登录态",
+    "keywords":  [
+                     "dsh",
+                     "dsh-plugin",
+                     "deepseek-harness",
+                     "xiaomi",
+                     "mi-fitness",
+                     "mifit",
+                     "health",
+                     "fitness",
+                     "gps",
+                     "sleep"
+                 ],
+    "license":  "MIT",
+    "author":  {
+                   "name":  "mengxing123456789",
+                   "url":  "https://github.com/mengxing123456789"
+               },
+    "homepage":  "https://github.com/mengxing123456789/dsh-plugin-mifit#readme",
+    "repository":  {
+                       "type":  "git",
+                       "url":  "git+https://github.com/mengxing123456789/dsh-plugin-mifit.git"
+                   },
+    "bugs":  {
+                 "url":  "https://github.com/mengxing123456789/dsh-plugin-mifit/issues"
+             },
+    "engines":  {
+                    "node":  "\u003e=20.0.0",
+                    "dsh":  "\u003e=0.2.2-rc.3 \u003c0.3.0"
+                },
+    "exports":  {
+                    ".":  "./index.js",
+                    "./client":  "./client.js",
+                    "./selfcheck":  "./selfcheck.mjs",
+                    "./package.json":  "./package.json",
+                    "./locale/*.json":  "./locale/*.json",
+                    "./icon":  "./icon.svg"
+                },
+    "files":  [
+                  "index.js",
+                  "client.js",
+                  "selfcheck.mjs",
+                  "cordis.patch.yml",
+                  "config.example.json",
+                  "locale/*.json",
+                  "icon.svg",
+                  "docs",
+                  "README.md",
+                  "LICENSE"
+              ],
+    "scripts":  {
+                    "check":  "node --check index.js \u0026\u0026 node --check client.js",
+                    "selfcheck":  "node selfcheck.mjs",
+                    "test:profile":  "node test_profile.mjs",
+                    "test:toast":  "node test_toast.mjs"
+                },
+    "dsh":  {
+                "bundle":  {
+                               "patch":  "./cordis.patch.yml"
+                           },
+                "client":  {
+                               "platform":  "web",
+                               "immediately":  true,
+                               "inject":  [
+                                              "@deepseek-ai/dsh-client-ui-conversation",
+                                              "@deepseek-ai/dsh-client-ui-workspace"
+                                          ]
+                           }
+            }
 }
