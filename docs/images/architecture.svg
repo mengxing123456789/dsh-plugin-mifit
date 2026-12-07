@@ -1,0 +1,146 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1240 768" width="1240" height="768" role="img" aria-labelledby="t d">
+  <title id="t">dsh-plugin-mifit 架构图</title>
+  <desc id="d">DSH 宿主进程里的 index.js、浏览器里的 client.js、本机 Python 服务 mifit_mcp.py 三者之间的调用关系，以及云端与本机两条数据通道。</desc>
+
+  <defs>
+    <marker id="arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M 0 0 L 10 5 L 0 10 z" fill="#475569"/>
+    </marker>
+    <marker id="arrow-blue" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M 0 0 L 10 5 L 0 10 z" fill="#2563eb"/>
+    </marker>
+    <marker id="arrow-green" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M 0 0 L 10 5 L 0 10 z" fill="#059669"/>
+    </marker>
+    <marker id="arrow-violet" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M 0 0 L 10 5 L 0 10 z" fill="#7c3aed"/>
+    </marker>
+    <style>
+      .frame { fill: #ffffff; stroke: #e2e8f0; stroke-width: 1.5; }
+      .lane  { fill: #f8fafc; stroke: #e2e8f0; stroke-width: 1.2; }
+      .card  { fill: #ffffff; stroke: #cbd5e1; stroke-width: 1.4; }
+      .h     { font: 600 15px 'Segoe UI','Microsoft YaHei',system-ui,sans-serif; fill: #0f172a; }
+      .s     { font: 500 12.5px 'Segoe UI','Microsoft YaHei',system-ui,sans-serif; fill: #475569; }
+      .m     { font: 12px 'Segoe UI','Microsoft YaHei',system-ui,sans-serif; fill: #64748b; }
+      .code  { font: 12.5px 'Cascadia Code','Consolas',monospace; fill: #1e293b; }
+      .code-s{ font: 11.5px 'Cascadia Code','Consolas',monospace; fill: #1e293b; }
+      .pill  { font: 500 11px 'Segoe UI','Microsoft YaHei',system-ui,sans-serif; fill: #475569; }
+      .edge  { fill: none; stroke: #475569; stroke-width: 1.6; marker-end: url(#arrow); }
+      .edge-b{ fill: none; stroke: #2563eb; stroke-width: 1.6; marker-start: url(#arrow-blue); marker-end: url(#arrow-blue); }
+      .edge-g{ fill: none; stroke: #059669; stroke-width: 1.6; marker-end: url(#arrow-green); }
+      .edge-v{ fill: none; stroke: #7c3aed; stroke-width: 1.6; stroke-dasharray: 6 5; marker-end: url(#arrow-violet); }
+      .lbl   { font: 11.5px 'Segoe UI','Microsoft YaHei',system-ui,sans-serif; fill: #475569; }
+    </style>
+  </defs>
+
+  <rect class="frame" x="1" y="1" width="1238" height="766" rx="14"/>
+
+  <!-- 标题 -->
+  <text x="44" y="46" class="h" style="font-size:17px">dsh-plugin-mifit · 架构</text>
+  <text x="44" y="68" class="m">一个 DSH 插件 + 一个本机 Python 服务；两条互不替代的数据通道，所有请求走回环。</text>
+
+  <!-- 左：DSH 宿主进程 -->
+  <rect class="lane" x="40" y="96" width="520" height="292" rx="12"/>
+  <text x="60" y="122" class="h">DSH 宿主进程</text>
+  <text x="60" y="140" class="m">Node.js · 桌面 / Web 共用</text>
+
+  <rect class="card" x="60" y="156" width="480" height="136" rx="9"/>
+  <text x="78" y="181" class="code">index.js</text>
+  <text x="148" y="181" class="m">Host 半边 · 不进浏览器</text>
+  <circle cx="78" cy="205" r="3" fill="#2563eb"/>
+  <text x="90" y="209" class="s">探活 / 拉起 Python：<tspan class="code">python scripts/mifit_mcp.py --http 8788</tspan></text>
+  <circle cx="78" cy="230" r="3" fill="#2563eb"/>
+  <text x="90" y="234" class="s">30s 看门狗：<tspan class="code">unknown → starting → up / down</tspan></text>
+  <circle cx="78" cy="255" r="3" fill="#2563eb"/>
+  <text x="90" y="259" class="s">注册 <tspan class="code">GET /api/mifit/scope</tspan> → 胶囊该不该在这个会话出现</text>
+  <circle cx="78" cy="277" r="3" fill="#2563eb"/>
+  <text x="90" y="281" class="s">配置：env &gt; <tspan class="code">config.local.json</tspan> &gt; 默认值</text>
+
+  <rect x="60" y="304" width="480" height="66" rx="9" fill="#eff6ff" stroke="#bfdbfe" stroke-width="1.2"/>
+  <text x="78" y="326" class="pill">判定链 ①</text>
+  <text x="78" y="346" class="s">会话目录名 = 工作区路径编码 → 只在指定工作区显示；</text>
+  <text x="78" y="362" class="s"><tspan class="code">MIFIT_WORKSPACE</tspan> 留空 = 所有会话都显示（全局）</text>
+
+  <!-- 右：浏览器 -->
+  <rect class="lane" x="680" y="96" width="520" height="292" rx="12"/>
+  <text x="700" y="122" class="h">浏览器（DSH Web 界面）</text>
+  <text x="700" y="140" class="m">web 平台 · React 18 · 无构建步骤</text>
+
+  <rect class="card" x="700" y="156" width="480" height="136" rx="9"/>
+  <text x="718" y="181" class="code">client.js</text>
+  <text x="792" y="181" class="m">浏览器半边 · 单文件 bundle</text>
+  <circle cx="718" cy="205" r="3" fill="#b45309"/>
+  <text x="730" y="209" class="s">挂在会话输入框上方：<tspan class="code">conversation.composer.dock</tspan></text>
+  <circle cx="718" cy="230" r="3" fill="#b45309"/>
+  <text x="730" y="234" class="s">胶囊 + 上拉菜单 + 六块面板（连接 / 云端 / 这一天 / 记录表 / 明细 / 操作）</text>
+  <circle cx="718" cy="255" r="3" fill="#b45309"/>
+  <text x="730" y="259" class="s">图表全部本地 SVG：心率、睡眠色带、逐秒、海拔剖面、GPS 轨迹</text>
+  <circle cx="718" cy="277" r="3" fill="#b45309"/>
+  <text x="730" y="281" class="s">导出 CSV / 复制摘要：浏览器内拼装，不经服务器</text>
+
+  <rect x="700" y="304" width="480" height="66" rx="9" fill="#fffbeb" stroke="#fde68a" stroke-width="1.2"/>
+  <text x="718" y="326" class="pill">判定链 ②</text>
+  <text x="718" y="346" class="s">先问宿主 <tspan class="code">/api/mifit/scope</tspan>，再决定渲染；拿不到就隐藏，</text>
+  <text x="718" y="362" class="s">宁可不显示也不把别的会话的数据串过来</text>
+
+  <!-- 下：Python 服务 -->
+  <rect class="lane" x="300" y="452" width="640" height="196" rx="12"/>
+  <text x="320" y="478" class="h">本机 Python 服务</text>
+  <text x="470" y="478" class="m">mifit_mcp.py · 只用标准库 · 127.0.0.1:8788（MIFIT_PORT 可改）</text>
+
+  <rect class="card" x="320" y="498" width="600" height="130" rx="9"/>
+  <text x="338" y="520" class="m">路由 15 条：</text>
+  <text x="338" y="538" class="code-s">/health · /activities · /series · /activity · /cloud/{status,summary,latest,day}</text>
+  <text x="338" y="556" class="code-s">/cloud/{sync,refresh,login,logout,sms/start,sms/verify,check}</text>
+  <line x1="338" y1="566" x2="902" y2="566" stroke="#e2e8f0" stroke-width="1"/>
+  <circle cx="338" cy="584" r="3" fill="#059669"/>
+  <text x="350" y="588" class="s"><tspan class="code">/series</tspan> → 本机 1 Hz 逐秒序列（心率 / 步频 / 步幅）</text>
+  <circle cx="338" cy="606" r="3" fill="#7c3aed"/>
+  <text x="350" y="610" class="s"><tspan class="code">/cloud/*</tspan> → hlth.io.mi.com 官方接口（运动 / 睡眠 / 静息心率 / 步数）</text>
+
+  <!-- 外：云端 -->
+  <rect class="card" x="1000" y="498" width="200" height="130" rx="9" fill="#faf5ff" stroke="#ddd6fe" stroke-width="1.2"/>
+  <text x="1018" y="523" class="s" style="font-weight:600">hlth.io.mi.com</text>
+  <text x="1018" y="546" class="m">小米官方健康接口</text>
+  <text x="1018" y="568" class="m">serviceToken / passToken</text>
+  <text x="1018" y="590" class="m">过期用 passToken 免密续</text>
+  <text x="1018" y="612" class="m">不扫码、不导出</text>
+
+  <!-- 外：Androws -->
+  <rect class="card" x="40" y="498" width="220" height="130" rx="9" fill="#ecfdf5" stroke="#a7f3d0" stroke-width="1.2"/>
+  <text x="58" y="523" class="s" style="font-weight:600">Androws（安卓虚拟机）</text>
+  <text x="58" y="546" class="m">userdata 镜像 · ext4</text>
+  <text x="58" y="568" class="m">com.mi.health 的数据库</text>
+  <text x="58" y="590" class="m">1 Hz 序列 + GPS 轨迹</text>
+  <text x="58" y="612" class="m">只读直读，不需导出 / ADB</text>
+
+  <!-- 连线：index.js → python（spawn） -->
+  <path class="edge" d="M 150 388 C 150 420, 300 412, 372 452"/>
+  <rect x="150" y="404" width="96" height="20" rx="4" fill="#ffffff" fill-opacity="1"/>
+  <text x="156" y="418" class="lbl">spawn + 探活</text>
+
+  <!-- 连线：browser ⇄ python（HTTP loopback） -->
+  <path class="edge-b" d="M 880 388 C 880 424, 840 424, 812 452"/>
+  <rect x="800" y="408" width="166" height="20" rx="4" fill="#ffffff" fill-opacity="1"/>
+  <text x="806" y="422" class="lbl">HTTP 127.0.0.1:8788</text>
+
+  <!-- 连线：index.js → browser（scope 路由，虚线） -->
+  <path class="edge-v" d="M 560 224 L 676 224"/>
+  <rect x="566" y="200" width="104" height="20" rx="4" fill="#ffffff" fill-opacity="1"/>
+  <text x="572" y="214" class="lbl">GET /scope</text>
+
+  <!-- 连线：python → 云端 -->
+  <path class="edge-g" d="M 920 562 L 996 562"/>
+  <rect x="914" y="538" width="88" height="20" rx="4" fill="#ffffff" fill-opacity="1"/>
+  <text x="918" y="552" class="lbl">HTTPS</text>
+
+  <!-- 连线：python → Androws -->
+  <path class="edge-g" d="M 320 562 L 264 562"/>
+  <rect x="262" y="538" width="60" height="20" rx="4" fill="#ffffff" fill-opacity="1"/>
+  <text x="266" y="552" class="lbl">只读</text>
+
+  <!-- 判定链 ③ -->
+  <rect x="40" y="676" width="1160" height="56" rx="9" fill="#f1f5f9" stroke="#e2e8f0" stroke-width="1.2"/>
+  <text x="60" y="699" class="pill">判定链 ③</text>
+  <text x="60" y="719" class="s">数据从哪来：面板每个区块都标来源与粒度 —— <tspan class="code">本机镜像（1 秒）</tspan> 与 <tspan class="code">hlth.io.mi.com（1 分钟 / 聚合）</tspan> 分开标注，不把聚合值当原始值。</text>
+</svg>

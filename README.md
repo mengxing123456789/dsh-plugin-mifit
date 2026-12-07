@@ -76,26 +76,11 @@
 
 ## 架构
 
-```
-┌──────────────────────────── DSH 宿主进程 ────────────────────────────┐
-│                                                                      │
-│  index.js（Host 半边）                                               │
-│   ├─ 探活 / 拉起 / 看门狗：python scripts/mifit_mcp.py --http 8788   │
-│   └─ 注册 GET /api/mifit/scope   ← 胶囊该不该在这个会话出现          │
-│                                                                      │
-│  client.js（浏览器半边，web 平台）                                    │
-│   ├─ 胶囊 + 菜单 + 面板（React，挂在会话输入框上方）                  │
-│   └─ 直接读本机服务：http://127.0.0.1:8788/*                         │
-└──────────────────────────────────────────────────────────────────────┘
-                │                                     ▲
-                │ spawn                               │ HTTP (loopback)
-                ▼                                     │
-     ┌────────────────────────┐            ┌──────────┴───────────┐
-     │ mifit_mcp.py           │            │ 浏览器               │
-     │  ├─ 云端通道 hlth.io   │            │  胶囊 / 面板          │
-     │  └─ 本机通道 ext4 直读 │            └──────────────────────┘
-     └────────────────────────┘
-```
+<p align="center">
+  <img src="./docs/images/architecture.svg" alt="dsh-plugin-mifit 架构：DSH 宿主进程（index.js）、浏览器（client.js）、本机 Python 服务（mifit_mcp.py），以及云端与本机两条数据通道" width="100%">
+</p>
+
+图里三件事：`index.js` 只管进程与作用域，从不进浏览器；`client.js` 在浏览器里画界面，**直接**打回环 `127.0.0.1:8788`；Python 服务同时握着云端接口与 Androws 的 ext4 镜像，两条通道各自标来源与粒度。
 
 三条判定链：
 
@@ -128,6 +113,7 @@
 | `docs/DESIGN.md` | 设计令牌表、组件清单、交互规则（toast 三种停留、菜单 portal 的原因）、可访问性 | 改样式前先看这里 |
 | `docs/PUBLISHING.md` | 发版流程：Release（tag + zip + CHANGELOG）、GitHub Packages（scope 包名与 `write:packages` 权限）、版本号约定 | 发新版本照着走 |
 | `docs/images/mi-fitness-app.png` | README 用的「小米运动健康」App 图标（从本机桌面图标裁出，等比放大到 160px） | 说明本机通道依赖哪个 App |
+| `docs/images/architecture.svg` | README 顶部的架构图（手写 SVG，矢量，可缩放；同目录 `.png` 是 2× 栅格版，给不认 SVG 的阅读器） | 改进程/路由关系时同步重画 |
 | `scripts/mifit_autorecord.ps1` | 后台替你在 App 里点「记录」（`-Mode adb` 走 adb tap，`-Mode window` 给 Androws 窗口投鼠标消息，不抢焦点） | 1 Hz 序列只有点过记录才有；`-DryRun` 先看计划 |
 | `scripts/autorecord.json` | 上面脚本的配置模板（窗口标题 / 点击坐标 / adb 序列号） | 可选，不写就用参数或默认点 |
 | `CHANGELOG.md` | 每个版本做了什么（Keep a Changelog 格式） | Releases 正文直接抄这里 |

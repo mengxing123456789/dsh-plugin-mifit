@@ -2,6 +2,14 @@
 
 遵循 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/) 与[语义化版本](https://semver.org/lang/zh-CN/)。
 
+## [1.3.1] — 2026-12-07
+
+### 变更
+- README 的「架构」从等宽 ASCII 框图换成手绘 SVG（`docs/images/architecture.svg`，矢量、可缩放、跟随页面宽度），并附 2× 栅格版 `architecture.png` 给不认 SVG 的阅读器。图里把三条判定链直接标在对应的进程框上，不再是图外一段文字。
+
+### 说明
+- 仅文档与图示，`index.js` / `client.js` / `mifit_mcp.py` 未改动，行为与 1.3.0 一致；升级可直接覆盖文件。
+
 ## [1.3.0] — 2026-12-07
 
 ### 新增
