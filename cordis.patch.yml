@@ -1,3 +1,3 @@
-﻿- insert:
+- insert:
     - id: mifit-connector
       name: 'dsh-plugin-mifit'
