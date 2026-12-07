@@ -257,6 +257,15 @@ window.__ModuleLoader__.load({
       return TYPE_LABEL[s] || s
     }
 
+    // 记录表的大类筛选：跑步（含跑步机）/ 健走 / 骑行 / 其它。原始 type 仍原样显示在行里。
+    function typeGroup(t) {
+      const s = String(t || '').trim()
+      if (s === 'outdoor_running' || s === 'running' || s === 'treadmill_running') return 'run'
+      if (s === 'walking') return 'walk'
+      if (s === 'cycling') return 'cycle'
+      return 'other'
+    }
+
     // 云端 train_load_level：1 轻松 / 2 中等 / 3 偏高（小米自己的分档）。
     const LOAD_LEVEL = { 1: '轻松', 2: '中等', 3: '偏高', 4: '很高' }
 
@@ -423,6 +432,25 @@ window.__ModuleLoader__.load({
         const sec = asNum(s.seconds)
         if (sec === null) continue
         rows.push(['sleep_stage', String(s.start || ''), String(s.state || ''), 'second', sec])
+      }
+      return toCsv(rows)
+    }
+
+    /**
+     * 记录表 → CSV（当前筛选结果）。全部在本地拼，不请求后端。
+     * 列：date / time / type / distance_km / duration_s / pace_s_per_km / avg_hr / max_hr
+     * 数值保持原始单位（公里、秒、秒/公里、bpm），便于之后再换算。
+     */
+    function recordsCsv(list) {
+      const rows = [['date', 'time', 'type', 'distance_km', 'duration_s', 'pace_s_per_km', 'avg_hr', 'max_hr']]
+      const arr = Array.isArray(list) ? list : []
+      for (let i = 0; i < arr.length; i += 1) {
+        const a = arr[i] || {}
+        rows.push([
+          String(a.date || ''), String(a.time || ''), typeLabel(a.type),
+          asNum(a.distance_km), asNum(a.duration_s), asNum(a.pace_s_per_km),
+          asNum(a.avg_hr), asNum(a.max_hr),
+        ])
       }
       return toCsv(rows)
     }
@@ -1270,6 +1298,7 @@ window.__ModuleLoader__.load({
       const [toastPos, setToastPos] = useState({ right: 20, bottom: 58 })
       const [loading, setLoading] = useState(true)
       const [range, setRange] = useState('all')          // 'all' | '30' | '90'
+      const [typeFilter, setTypeFilter] = useState('all') // 'all' | 'run' | 'walk' | 'cycle' | 'other'
       const [sortDir, setSortDir] = useState('desc')
       const [visibleCount, setVisibleCount] = useState(60)
 const [scrolled, setScrolled] = useState(0)      // 面板正文已滚动距离，>120 时显示「回到顶部」
@@ -1944,6 +1973,7 @@ const [scrolled, setScrolled] = useState(0)      // 面板正文已滚动距离�
       const cloudCount = (snap && snap.activities) || rowsTotal || rows.length
       const cloudSorted = sortByDate(rows, sortDir)
       const cloudFiltered = filterByRange(cloudSorted, range)
+        .filter((a) => typeFilter === 'all' || typeGroup(a && a.type) === typeFilter)
       const cloudView = cloudFiltered.slice(0, visibleCount)
       const localView = sortByDate(local, sortDir)
       const noteColor = noteKind === 'err' ? C.err : noteKind === 'ok' ? C.ok : noteKind === 'warn' ? C.warn : C.dim
@@ -2699,8 +2729,31 @@ const [scrolled, setScrolled] = useState(0)      // 面板正文已滚动距离�
                 title: k === 'all' ? '不按日期过滤（载入范围内）' : '只显示最近 ' + k + ' 天的记录',
               })),
             ),
+            h('span', { className: 'mf-dim', style: { marginLeft: 4 } }, '类型'),
+            h('div', { className: 'mf-seg', role: 'group', 'aria-label': '云端记录类型筛选' },
+              [['all', '全部'], ['run', '跑步'], ['walk', '健走'], ['cycle', '骑行'], ['other', '其它']].map((pair) => btn(pair[1], () => setTypeFilter(pair[0]), {
+                key: 'type-' + pair[0],
+                small: true,
+                pressed: typeFilter === pair[0],
+                primary: typeFilter === pair[0],
+                title: pair[0] === 'all' ? '不按类型过滤' : '只看' + pair[1] + '（跑步含跑步机）',
+              })),
+            ),
             h('span', { style: { color: C.dim, marginLeft: 'auto', fontSize: 11 }, title: '已一次性载入全部记录，筛选在本地做' },
               '已载入 ' + rows.length + (rowsTotal > rows.length ? ' / ' + rowsTotal : '') + ' 条'),
+            btn('导出 CSV', () => {
+              const ok2 = downloadText('mifit-activities.csv', recordsCsv(cloudFiltered))
+              setToast({
+                text: ok2
+                  ? '已导出 ' + cloudFiltered.length + ' 条记录'
+                  : '导出失败：当前环境不支持本地下载',
+                kind: ok2 ? 'ok' : 'err',
+                at: Date.now(),
+              })
+            }, {
+              small: true,
+              title: '把当前筛选（' + cloudFiltered.length + ' 条）导出成 CSV：日期 / 类型 / 距离 / 时长 / 配速 / 心率，本地拼装、不上传',
+            }),
           ) : null,
 
           (tab === 'cloud' && rowsErr) ? h('div', { style: { color: C.err, marginBottom: 6, lineHeight: 1.5 } },

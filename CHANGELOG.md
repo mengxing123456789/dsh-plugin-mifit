@@ -2,6 +2,22 @@
 
 遵循 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/) 与[语义化版本](https://semver.org/lang/zh-CN/)。
 
+## [1.3.0] — 2026-12-07
+
+### 新增
+- **记录表类型筛选**：全部 / 跑步（含跑步机）/ 健走 / 骑行 / 其它，与日期范围一起在本地过滤，不重复请求。
+- **导出记录表 CSV**：把当前筛选结果导成 `date / time / type / distance_km / duration_s / pace_s_per_km / avg_hr / max_hr`，本地拼装、带 BOM、不上传。
+- `scripts/mifit_autorecord.ps1`：后台替你在 App 里点「记录」（`-Mode adb` 走 `adb shell input tap`，`-Mode window` 给 Androws 窗口投鼠标消息，不抢焦点）；配套 `scripts/autorecord.json` 模板，`-DryRun` 先看计划。
+- `docs/DATA.md`：数据字典——两条通道的粒度对照、运动/逐秒/睡眠/GPS 字段与单位、为空的含义、一致性校验怎么读、时区口径。
+- README「要装什么」章节：写明云端通道只要账号、本机镜像通道必须装 Androws + 小米运动健康 App，并配 App 图标；补 1 Hz 序列需要点「记录」的说明。
+- 发行包：Release 同时提供源码 zip 与 `npm pack` 生成的 tgz（可离线 `npm i ./dsh-plugin-mifit-1.3.0.tgz` 安装）。
+
+### 修改
+- README 文件说明补「改一个文件会牵动什么」对照表，并给出四条边界（Host / 浏览器 / 外部脚本 / 测试与文档）。
+- 前置条件表里的「安卓数据」一行指向新的「要装什么」章节。
+
+### 测试
+- `test_toast.mjs` 22 条、`test_profile.mjs` 19 条、`test_export.mjs` 19 条全部通过；`node --check` 两个入口通过。
 ## [1.2.0] — 2026-12-07
 
 ### 修复

@@ -12,14 +12,48 @@
 
 小米运动健康（Mi Fitness / `com.mi.health`）的数据有两份，都不好直接用：
 
-| 数据 | 在哪 | 拿法 |
-| --- | --- | --- |
-| 全历史运动 / 睡眠 / 心率 / 步数 | 小米云端 `hlth.io.mi.com` | 官方 App 同一套接口，需要 `serviceToken` / `passToken` |
-| 1 秒级逐秒序列 + 完整 GPS 轨迹 | 手机本地（Androws 安卓虚拟机的 `userdata` 镜像） | ext4 直读，不需要导出、不需要 ADB |
+| 数据 | 在哪 | 拿法 | 要装什么 |
+| --- | --- | --- | --- |
+| 全历史运动 / 睡眠 / 心率 / 步数 | 小米云端 `hlth.io.mi.com` | 官方 App 同一套接口，需要 `serviceToken` / `passToken` | **不用装**，有小米账号就能拉 |
+| 1 秒级逐秒序列 + 完整 GPS 轨迹 | 手机本地（Androws 安卓虚拟机的 `userdata` 镜像） | ext4 直读，不需要导出、不需要 ADB | **要装**：Androws + 里面装「小米运动健康」并登录同一账号 |
 
 这个插件把两条通道接成一个 DSH 插件：**胶囊**常驻输入框上方，点开是**面板**；面板里能同步、能看数据、能续期登录态。
 
 不做的事：不改你的训练计划、不上传任何数据、不模拟打卡。它只读。
+
+---
+
+## 要装什么（两条通道各自的前置条件）
+
+两条通道互相独立，只装一条也能用，缺的那条在面板里会显示成「未配置」而不是报错。
+
+### ① 云端通道：一个小米账号就够
+
+只要在面板里点「登录」走一次扫码（或已有登录态直接点「同步」）。插件走的是小米运动健康 App 自己的接口，Token 过期时用 `passToken` 免密续期，不需要你重新扫码。
+
+### ② 本机镜像通道：要装 Androws + 小米运动健康 App
+
+<p align="center">
+  <img src="./docs/images/mi-fitness-app.png" width="88" alt="小米运动健康 App 图标">
+  <br><sub>本机通道依赖这个 App：小米运动健康（<code>com.mi.health</code>）</sub>
+</p>
+
+1. **装 Androws**：Windows 上的安卓虚拟机（[androws.cn](https://www.androws.cn)），装好并让它把 `userdata.img` 落在本机。
+2. **在里面装「小米运动健康」**（AndrowsStore 搜名字，或把 APK 拖进 Androws 窗口安装），用**和云端同一个账号**登录，并允许它读取运动与健康权限。
+3. 打开 App 的「健康」页，让它同步一次；插件的本机通道只读它的数据库与 GPS 轨迹文件，不会改动 App 任何设置。
+4. 在 `config.local.json` 里把 `home` 指到工作区、把 `script` 指到 `scripts/mifit_mcp.py`（见[配置](#配置)）。
+
+> **1 Hz 序列需要 App 里点「记录」**：小米运动健康的逐秒序列不是常开的，要在 App 里手动开始一次「记录」（运动模式下更完整）。想让它常驻，用仓库里的脚本替你点——不抢占鼠标、不联网：
+>
+> ```powershell
+> # 只看计划：
+> pwsh -File scripts/mifit_autorecord.ps1 -DryRun -Mode window
+> # 每 60 分钟点一次（window 模式不需要 adb）：
+> pwsh -File scripts/mifit_autorecord.ps1 -Mode window -IntervalMinutes 60 -TapX 900 -TapY 640
+> ```
+>
+> `-Mode adb` 走 `adb shell input tap`（需先装 platform-tools 并在 Androws 里打开 adb 调试）；`-Mode window` 直接给 Androws 窗口投递鼠标消息，不抢焦点。坐标与窗口标题可写进 `scripts/autorecord.json`。
+
 
 ---
 
@@ -29,7 +63,8 @@
 - **一键同步**：云端全量同步带进度条与耗时；401 时自动用 `passToken` 续票并重试一次，不用重新扫码。
 - **逐秒细节**：本机镜像通道给 1 Hz 心率与 GPS，云端通道给 1 分钟心率与全历史聚合，两个粒度在界面上分开标注，不混淆。
 - **这一天**：1 分钟心率曲线（面积图）+ 睡眠分期色带（深睡/浅睡/REM/清醒，按真实钟点定位）+ 静息心率 + 当天课次。
-- **记录表**：日期 / 类型 / 距离 / 时长 / 配速 / 心率，行可展开看明细；按 30 天 / 90 天 / 全部筛选；本地筛选，不重复请求。
+- **记录表**：日期 / 类型 / 距离 / 时长 / 配速 / 心率，行可展开看明细；按 30 天 / 90 天 / 全部筛选，另有 **类型筛选**（全部 / 跑步 / 健走 / 骑行 / 其它）；全部在本地过滤，不重复请求。
+- **导出记录表**：把当前筛选结果（日期 / 类型 / 距离 / 时长 / 配速 / 心率）导成 CSV，本地拼装、带 BOM、不上传。
 - **海拔剖面**：本机 GPS 平滑后的逐公里升降台阶图 + 坡度色带，鼠标悬停给数字。
 - **导出 CSV**：「这一天」里一键把 1 分钟心率与睡眠分期导出成一张表（`kind / time / value / unit / extra`），浏览器本地拼装，不经过任何服务器。
 - **复制摘要**：底部把当前状态拼成 Markdown（服务状态、云端与镜像条数、当天心率点数与睡眠段数），贴进笔记或聊天即可。
@@ -76,6 +111,8 @@
 
 仓库里每个文件都是干什么的、为什么在这里：
 
+> 一句话边界：`index.js` 只跟 DSH 宿主和本机 Python 服务打交道，从不碰 React；`client.js` 只跟 `127.0.0.1:8788` 打交道，从不 spawn 进程；`scripts/` 是给你手动跑的外部工具，插件运行时不依赖它；`test_*.mjs` 只读源码不写文件；`docs/` 全是给人读的，改代码不必同步（除非改了路由/令牌/发布流程）。
+
 | 文件 | 作用 | 说明 |
 | --- | --- | --- |
 | `index.js` | **Host 半边**：探活本机服务、必要时拉起 Python、30s 看门狗、注册 `GET /api/mifit/scope`、配置解析（env > `config.local.json` > 默认值） | DSH 主进程加载；改完要重载插件或重启 DSH |
@@ -90,6 +127,9 @@
 | `docs/API.md` | `scope` 路由全字段、13 条本机路由、错误约定、同步耗时参考 | 改路由/字段必须同步 |
 | `docs/DESIGN.md` | 设计令牌表、组件清单、交互规则（toast 三种停留、菜单 portal 的原因）、可访问性 | 改样式前先看这里 |
 | `docs/PUBLISHING.md` | 发版流程：Release（tag + zip + CHANGELOG）、GitHub Packages（scope 包名与 `write:packages` 权限）、版本号约定 | 发新版本照着走 |
+| `docs/images/mi-fitness-app.png` | README 用的「小米运动健康」App 图标（从本机桌面图标裁出，等比放大到 160px） | 说明本机通道依赖哪个 App |
+| `scripts/mifit_autorecord.ps1` | 后台替你在 App 里点「记录」（`-Mode adb` 走 adb tap，`-Mode window` 给 Androws 窗口投鼠标消息，不抢焦点） | 1 Hz 序列只有点过记录才有；`-DryRun` 先看计划 |
+| `scripts/autorecord.json` | 上面脚本的配置模板（窗口标题 / 点击坐标 / adb 序列号） | 可选，不写就用参数或默认点 |
 | `CHANGELOG.md` | 每个版本做了什么（Keep a Changelog 格式） | Releases 正文直接抄这里 |
 | `selfcheck.mjs` | 端到端自检：路由结构、405/403、`no-store`、工作区编码、服务状态可观测 | 需要 DSH 在跑 |
 | `test_profile.mjs` | 海拔剖面模型与渲染（真数据 + 真组件） | 19 条断言 |
@@ -99,6 +139,18 @@
 | `README.md` | 这一份：是什么、怎么装、怎么用、API、兼容性、排错 | — |
 | `LICENSE` | MIT | 可商用、可改，保留版权声明 |
 | `.gitignore` | 排除 `node_modules/`、`config.local.json`、`client.notes.md`、`.data/`、渲染产物 | 个人数据不进仓库 |
+| `docs/DATA.md` | 数据字典：云端与镜像两份数据的字段、粒度、单位、缺失含义，以及 1 Hz「记录」的机制 | 想知道某个数字从哪来、为什么是空，看这里 |
+
+### 改一个文件会牵动什么
+
+| 你改了 | 立刻要跟着改 | 不改的后果 |
+| --- | --- | --- |
+| `client.js` 里的样式令牌 | `docs/DESIGN.md` 的令牌表 | 文档与界面不一致，别人照着改会错位 |
+| `client.js` 的请求路径 | `index.js` 的白名单（若新增路由）、`docs/API.md` | 新路径被 404，或文档缺一条 |
+| `index.js` 的 scope 字段 | `client.js` 的判定逻辑、`test_toast.mjs` 的 scope stub | 胶囊在某些会话里不出现/串区 |
+| `cordis.patch.yml` 的 bundle 名 | `package.json` 的 `name`（两者必须一致） | 界面整个不渲染（宿主按包名找 bundle，静默跳过） |
+| 任何导出/复制逻辑 | `test_export.mjs` 的断言 | 回归没人拦 |
+| 版本号 | `CHANGELOG.md` 与 Release 标题 | 发行版与代码对不上号 |
 
 ---
 
@@ -111,7 +163,7 @@
 | DSH | ≥ `0.2.2-rc.3`、< `0.3.0` | 宿主读取插件的 `dsh.client` 字段挂载浏览器半边 |
 | Node.js | ≥ 20 | Host 半边的 `fetch` / `AbortController` |
 | Python | 3.10+ | 跑 `scripts/mifit_mcp.py`；只用标准库 |
-| 安卓数据（可选） | Windows + Androws 安卓虚拟机 | 只有「逐秒 + 完整 GPS」需要它；没有也能用云端通道 |
+| 安卓数据（可选） | Windows + Androws 安卓虚拟机 + 小米运动健康 App | 只有「逐秒 + 完整 GPS」需要它；没有也能用云端通道。装法与 1 Hz「记录」的开启见[要装什么](#要装什么两条通道各自的前置条件) |
 
 ### 2. 放插件
 
