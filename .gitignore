@@ -26,3 +26,8 @@ out/
 Thumbs.db
 desktop.ini
 *.tgz
+
+# Python
+__pycache__/
+*.pyc
+.venv/
