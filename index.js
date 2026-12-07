@@ -21,10 +21,9 @@ import net from 'node:net'
 import os from 'node:os'
 import path from 'node:path'
 import { spawn } from 'node:child_process'
+import { fileURLToPath } from 'node:url'
 
 const HOST = '127.0.0.1'
-const PORT = Number(process.env.MIFIT_PORT || 8788)
-const BASE = 'http://' + HOST + ':' + PORT
 
 /**
  * 所有路径与开关都能用环境变量覆盖——换机器、换目录、换 python 时不用改代码。
@@ -59,11 +58,23 @@ const setting = (key, envKey, fallback) => {
 
 const HOME = setting('home', 'MIFIT_HOME', process.cwd())
 const PYTHON = setting('python', 'MIFIT_PYTHON', process.platform === 'win32' ? 'python' : 'python3')
-const SCRIPT = setting('script', 'MIFIT_SCRIPT', path.join(HOME, 'scripts', 'mifit_mcp.py'))
+/**
+ * 服务脚本：优先用插件自带的 service/mifit_mcp.py（装插件即自带，不依赖任何工作区）；
+ * 老装法（脚本放在 $MIFIT_HOME/scripts）仍然兼容，只要显式指定 MIFIT_SCRIPT 即可覆盖。
+ */
+const BUNDLED_SCRIPT = path.join(path.dirname(fileURLToPath(import.meta.url)), 'service', 'mifit_mcp.py')
+const SCRIPT = setting(
+  'script',
+  'MIFIT_SCRIPT',
+  fs.existsSync(BUNDLED_SCRIPT) ? BUNDLED_SCRIPT : path.join(HOME, 'scripts', 'mifit_mcp.py'),
+)
 /** 空字符串 = 全局显示（不限工作区）。 */
 const WORKSPACE = String(setting('workspace', 'MIFIT_WORKSPACE', '')).trim()
 const AUTOSTART = String(setting('autostart', 'MIFIT_AUTOSTART', '1')) !== '0'
 const SESSIONS = setting('sessions', 'MIFIT_SESSIONS', path.join(os.homedir(), '.dsh', 'sessions'))
+/** 端口：env MIFIT_PORT > config.local.json 的 port > 8788。 */
+const PORT = Number(setting('port', 'MIFIT_PORT', 8788))
+const BASE = 'http://' + HOST + ':' + PORT
 
 /** mifit_mcp.py 在 /health 回包里的 server.name。 */
 const SERVER_NAME = 'mifit'

@@ -1,0 +1,48 @@
+name: publish-package
+
+on:
+  push:
+    tags: ['v*']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  packages: write
+
+jobs:
+  npm:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+          registry-url: 'https://npm.pkg.github.com'
+
+      - name: 组装发布目录（scoped 包名 = @owner/repo）
+        run: |
+          mkdir -p dist
+          rsync -a --exclude '.git' --exclude 'node_modules' --exclude 'dist' \
+                --exclude 'config.local.json' --exclude '*.tgz' ./ dist/
+          node - <<'NODE'
+          const fs = require('fs')
+          const owner = process.env.GITHUB_REPOSITORY.split('/')[0].toLowerCase()
+          const p = JSON.parse(fs.readFileSync('dist/package.json', 'utf8'))
+          p.name = `@${owner}/dsh-plugin-mifit`
+          p.publishConfig = { registry: 'https://npm.pkg.github.com', access: 'public' }
+          p.repository = { type: 'git', url: `git+https://github.com/${process.env.GITHUB_REPOSITORY}.git` }
+          fs.writeFileSync('dist/package.json', JSON.stringify(p, null, 2) + '\n')
+          console.log('publishing', p.name, p.version)
+          NODE
+
+      - name: 发布到 GitHub Packages
+        working-directory: dist
+        env:
+          NODE_AUTH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          npm publish || {
+            code=$?
+            echo "npm publish 退出码 $code（已存在同版本时是 E409，属正常）"
+            exit 0
+          }

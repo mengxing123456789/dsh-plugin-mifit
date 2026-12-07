@@ -2,6 +2,19 @@
 
 遵循 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/) 与[语义化版本](https://semver.org/lang/zh-CN/)。
 
+## [1.3.2] — 2026-12-07
+
+### 新增
+- **插件自带 Python 服务**：`service/` 放 `mifit_mcp.py` / `mifit_local.py` / `mifit_cloud.py` / `vhd_carve.py` / `ext4_read.py`（纯标准库）。clone 下来就能跑，不再依赖某个工作区里的 `scripts/` 目录。
+- **安装器** `install.mjs`（`install.ps1` / `install.sh` 包装）：建链接或 `--copy`、写 `config.local.json`、把 `@local/dsh-plugin-mifit` 注册进 profile 的 `dependencies` 与 `dsh.profile.bundles`、检查 Python 与自带服务文件；带 `--uninstall` / `--dry-run`。
+- **`docs/INSTALL-ALL.md`**：一整套清单——每个组件由谁提供、三分钟路径、参数表、云端与本机两条通道的开启步骤、自检、卸载、常见问题。
+- **GitHub Packages 自动发布**：`.github/workflows/publish.yml` 在打 `v*` tag 时用 `GITHUB_TOKEN` 把包发到 `npm.pkg.github.com`（scoped 为 `@mengxing123456789/dsh-plugin-mifit`），本地不需要 `write:packages` 权限。
+
+### 变更
+- `index.js`：服务脚本优先用插件自带的 `service/mifit_mcp.py`（存在即用），没有才回退 `$MIFIT_HOME/scripts/mifit_mcp.py`；`MIFIT_SCRIPT` 仍可覆盖。
+- `index.js`：端口从「只认 `MIFIT_PORT`」改为「`MIFIT_PORT` > `config.local.json` 的 `port` > 8788」。
+- `package.json`：`files` 增加 `service/`、`install.*`、`CHANGELOG.md`；加 `publishConfig` 指向 GitHub Packages。
+
 ## [1.3.1] — 2026-12-07
 
 ### 变更

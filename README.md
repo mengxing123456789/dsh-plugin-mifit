@@ -108,6 +108,9 @@
 | `package.json` | 包元信息、`exports`、`files`（决定发布内容）、`scripts`（check / selfcheck / test:*）、`dsh.client` 注入声明 | `engines` 写明 Node 与 DSH 版本范围 |
 | `config.example.json` | 配置模板（`home` / `script` / `python` / `workspace` / `autostart`） | 复制成 `config.local.json` 再改；后者已被忽略 |
 | `config.local.json` | **本机**真实路径（不提交） | 只在你自己的机器上存在 |
+| `service/`（5 个 `.py`） | **插件自带的 Python 服务**：`mifit_mcp.py` 起 HTTP 与两条通道，`mifit_local.py` 适配 Androws 镜像，`mifit_cloud.py` 管云端登录续期，`vhd_carve.py` / `ext4_read.py` 解镜像 | 只用标准库；改服务时同步 `<workspace>\scripts` 那份 |
+| `install.mjs` | 安装器：建链接（或 `--copy`）、写 `config.local.json`、把 `@local/dsh-plugin-mifit` 注册进 profile 的 `dependencies` 与 `dsh.profile.bundles`、检查 Python 与服务文件 | 改安装流程时同步 `docs/INSTALL-ALL.md` |
+| `install.ps1` · `install.sh` | 上面安装器的 Windows / POSIX 包装 | 只做参数透传与 Node 检查 |
 | `locale/zh.json` · `locale/en.json` | 界面文案（中文 / 英文） | 新增文案要两边都加，缺键回退中文 |
 | `icon.svg` | 插件图标（DSH 插件管理页显示） | 纯矢量，无外部资源 |
 | `docs/ARCHITECTURE.md` | 进程模型、状态机、工作区判定三态、数据粒度对照、测试策略 | 改架构时同步更新 |
@@ -128,6 +131,8 @@
 | `LICENSE` | MIT | 可商用、可改，保留版权声明 |
 | `.gitignore` | 排除 `node_modules/`、`config.local.json`、`client.notes.md`、`.data/`、渲染产物 | 个人数据不进仓库 |
 | `docs/DATA.md` | 数据字典：云端与镜像两份数据的字段、粒度、单位、缺失含义，以及 1 Hz「记录」的机制 | 想知道某个数字从哪来、为什么是空，看这里 |
+| `docs/INSTALL-ALL.md` | **一整套怎么装齐**：插件 / 自带服务 / Python / Androws / App 各由谁提供、三分钟路径、参数表、自检、卸载、常见问题 | 给别人装时照这份走 |
+| `.github/workflows/publish.yml` | 打 `v*` tag 时自动把 scoped 包发到 GitHub Packages（`GITHUB_TOKEN`，无需本地 npm 登录） | 改包名或发布方式时同步 `docs/PUBLISHING.md` |
 
 ### 改一个文件会牵动什么
 
@@ -153,35 +158,50 @@
 | Python | 3.10+ | 跑 `scripts/mifit_mcp.py`；只用标准库 |
 | 安卓数据（可选） | Windows + Androws 安卓虚拟机 + 小米运动健康 App | 只有「逐秒 + 完整 GPS」需要它；没有也能用云端通道。装法与 1 Hz「记录」的开启见[要装什么](#要装什么两条通道各自的前置条件) |
 
-### 2. 放插件
+### 2. 装（推荐：安装器一条命令）
 
-三种拿到代码的方式，任选一种：
+插件**自带 Python 服务**（`service/` 5 个模块，纯标准库），不用 pip、不用另下脚本。安装器会把它放进 `~/.dsh/plugins`、写 `config.local.json`、并在 profile 里注册 bundle：
+
+```powershell
+git clone https://github.com/mengxing123456789/dsh-plugin-mifit
+cd dsh-plugin-mifit
+.\install.ps1 --workspace "<workspace>" --python "python"   # Windows
+# ./install.sh --workspace "$HOME/mifit-workspace"                            # macOS / Linux
+```
+
+装完**重启 DSH**，然后 `curl http://127.0.0.1:8788/health` 应返回 `ok: true`。
+
+参数、逐项自检、Androws 与本机通道的完整清单见 **[docs/INSTALL-ALL.md](./docs/INSTALL-ALL.md)**。其它三种装法：
 
 ```bash
-# A. 从发行版下载（推荐给只想用的）
-#    到 Releases 页下载 dsh-plugin-mifit-<version>.zip，解压到插件目录
-
-# B. 克隆
+# A. 发行版 zip：Releases 页下载 dsh-plugin-mifit-<version>.zip，解压到 ~/.dsh/plugins/
+# B. 直接克隆到插件目录
 git clone https://github.com/mengxing123456789/dsh-plugin-mifit.git \
-  "<dsh profile>/plugins/dsh-plugin-mifit"
-
-# C. 作为 npm 依赖（GitHub Packages，需先按 docs/PUBLISHING.md 发一次包）
-npm config set @mengxing123456789:registry https://npm.pkg.github.com
-npm i @mengxing123456789/dsh-plugin-mifit --registry https://npm.pkg.github.com
+  "$HOME/.dsh/plugins/dsh-plugin-mifit"
+# C. GitHub Packages（不需要 clone 仓库，仓库的 Actions 在打 tag 时自动发包）
+npm i @mengxing123456789/dsh-plugin-mifit --registry=https://npm.pkg.github.com
 ```
 
 目录结构：
 
 ```
-<dsh profile>/plugins/dsh-plugin-mifit/
-├── index.js           Host 半边
-├── client.js          浏览器半边
-├── package.json       插件清单（含 dsh 字段）
-├── icon.svg           插件图标
-├── locale/*.json      中英文文案
-├── cordis.patch.yml   挂载补丁
-├── selfcheck.mjs      自检
-└── test_*.mjs         测试
+dsh-plugin-mifit/
+├── index.js            Host 半边（进程、作用域、看门狗）
+├── client.js           浏览器半边（胶囊 / 菜单 / 面板）
+├── service/            自带的 Python 服务（5 个模块，纯标准库）
+│   ├── mifit_mcp.py        HTTP 服务与两条数据通道
+│   ├── mifit_local.py      Androws 镜像适配与记录解析
+│   ├── mifit_cloud.py      hlth.io.mi.com 登录、续期、拉取
+│   ├── vhd_carve.py        动态 VHD 解析
+│   └── ext4_read.py        ext4 只读
+├── install.mjs         安装器（链接/复制、写配置、注册 profile）
+├── install.ps1/.sh     两条包装脚本
+├── package.json        插件清单（含 dsh 字段）
+├── icon.svg            插件图标
+├── locale/*.json       中英文文案
+├── cordis.patch.yml    挂载补丁
+├── docs/               架构 / 接口 / 设计 / 数据字典 / 全套安装 / 发版
+└── *.mjs               自检与测试
 ```
 
 ### 3. 配置
