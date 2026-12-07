@@ -42,7 +42,7 @@ const routes = {
 globalThis.fetch = async (url) => {
   const u = String(url)
   if (u.startsWith('/api/mifit/scope')) {
-    return { ok: true, status: 200, json: async () => ({ home: 'E:\\mifit-workspace', sessionActive: true, heuristicActive: true }) }
+    return { ok: true, status: 200, json: async () => ({ home: process.env.MIFIT_WORKSPACE || 'D:\\demo\\workspace', sessionActive: true, heuristicActive: true }) }
   }
   const key = Object.keys(routes).find((k) => u.endsWith(k) || u.includes(k))
   if (key) return { ok: true, status: 200, json: async () => routes[key] }

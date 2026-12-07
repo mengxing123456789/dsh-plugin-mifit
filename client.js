@@ -1,5 +1,5 @@
 window.__ModuleLoader__.load({
-  id: '@local/dsh-plugin-mifit',
+  id: 'dsh-plugin-mifit',
   factory(require) {
     const React = require('react')
     const h = React.createElement

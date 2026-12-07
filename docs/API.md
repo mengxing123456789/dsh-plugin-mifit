@@ -18,8 +18,8 @@
 ```jsonc
 {
   "ok": true,
-  "home": "E:\\mifit-workspace",          // 数据根目录
-  "workspace": "E:\\mifit-workspace",      // null = 未限制工作区
+  "home": "<你的数据目录>",          // 数据根目录
+  "workspace": "<你的数据目录>",      // null = 未限制工作区
   "scope": "workspace",            // "workspace" | "global"
   "script": "E:\\…\\mifit_mcp.py",
   "autostart": true,

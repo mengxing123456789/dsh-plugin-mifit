@@ -2,6 +2,12 @@
 
 遵循 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/) 与[语义化版本](https://semver.org/lang/zh-CN/)。
 
+## [1.3.4] — 2026-12-07
+
+### 修复
+- **客户端胶囊不再消失**：`client.js` 的 `__ModuleLoader__.load({ id })` 从 `@local/dsh-plugin-mifit` 改为 `dsh-plugin-mifit`，与 `cordis.patch.yml` 的 `name` 和宿主侧的 bundle id 一致。此前宿主按包名挂载时会出现 `loaded without registering "dsh-plugin-mifit"`，胶囊、菜单、面板整体不显示（控制台只有一行 warning）。
+- `docs/API.md` 的示例响应不再写死本机路径（改为 `<你的数据目录>`）；`render_day.mjs` 默认工作区改为 `MIFIT_WORKSPACE` 环境变量或占位路径。
+
 ## [1.3.3] — 2026-12-07
 
 ### 修复
