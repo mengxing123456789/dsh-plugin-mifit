@@ -1,0 +1,292 @@
+# dsh-plugin-mifit · 小米运动健康连接器
+
+> 在 DeepSeek Harness（DSH）的对话界面里直接看小米运动健康的数据：运动记录、逐秒心率、睡眠分期、GPS 轨迹与海拔剖面，一键同步云端、免扫码续期登录态。所有数据留在本机。
+
+[![license](https://img.shields.io/badge/license-MIT-blue.svg)](./LICENSE)
+[![node](https://img.shields.io/badge/node-%3E%3D20-3c873a.svg)](https://nodejs.org)
+[![platform](https://img.shields.io/badge/platform-Windows%20%7C%20macOS%20%7C%20Linux-lightgrey.svg)](#兼容性)
+
+---
+
+## 这是什么
+
+小米运动健康（Mi Fitness / `com.mi.health`）的数据有两份，都不好直接用：
+
+| 数据 | 在哪 | 拿法 |
+| --- | --- | --- |
+| 全历史运动 / 睡眠 / 心率 / 步数 | 小米云端 `hlth.io.mi.com` | 官方 App 同一套接口，需要 `serviceToken` / `passToken` |
+| 1 秒级逐秒序列 + 完整 GPS 轨迹 | 手机本地（Androws 安卓虚拟机的 `userdata` 镜像） | ext4 直读，不需要导出、不需要 ADB |
+
+这个插件把两条通道接成一个 DSH 插件：**胶囊**常驻输入框上方，点开是**面板**；面板里能同步、能看数据、能续期登录态。
+
+不做的事：不改你的训练计划、不上传任何数据、不模拟打卡。它只读。
+
+---
+
+## 特性
+
+- **胶囊 + 面板**：胶囊显示「本机镜像已连接 · 云端已登录 · 刚刚」，点开是六块内容（连接 / 云端数据 / 这一天 / 记录表 / 明细 / 底部操作）。
+- **一键同步**：云端全量同步带进度条与耗时；401 时自动用 `passToken` 续票并重试一次，不用重新扫码。
+- **逐秒细节**：本机镜像通道给 1 Hz 心率与 GPS，云端通道给 1 分钟心率与全历史聚合，两个粒度在界面上分开标注，不混淆。
+- **这一天**：1 分钟心率曲线（面积图）+ 睡眠分期色带（深睡/浅睡/REM/清醒，按真实钟点定位）+ 静息心率 + 当天课次。
+- **记录表**：日期 / 类型 / 距离 / 时长 / 配速 / 心率，行可展开看明细；按 30 天 / 90 天 / 全部筛选；本地筛选，不重复请求。
+- **海拔剖面**：本机 GPS 平滑后的逐公里升降台阶图 + 坡度色带，鼠标悬停给数字。
+- **导出 CSV**：「这一天」里一键把 1 分钟心率与睡眠分期导出成一张表（`kind / time / value / unit / extra`），浏览器本地拼装，不经过任何服务器。
+- **复制摘要**：底部把当前状态拼成 Markdown（服务状态、云端与镜像条数、当天心率点数与睡眠段数），贴进笔记或聊天即可。
+- **暗 / 亮主题**：跟随 DSH 宿主主题（`data-theme` 与 `prefers-color-scheme`），面板与胶囊共用一套 CSS 变量。
+- **键盘可达**：`Esc` 关面板，菜单支持 `↑ ↓ Enter`，胶囊与按钮都有 `aria-*`。
+- **零依赖**：Host 半边与浏览器半边只用 Node 内置模块与 DSH 提供的 `react`；不需要 `npm install`。
+
+---
+
+## 架构
+
+```
+┌──────────────────────────── DSH 宿主进程 ────────────────────────────┐
+│                                                                      │
+│  index.js（Host 半边）                                               │
+│   ├─ 探活 / 拉起 / 看门狗：python scripts/mifit_mcp.py --http 8788   │
+│   └─ 注册 GET /api/mifit/scope   ← 胶囊该不该在这个会话出现          │
+│                                                                      │
+│  client.js（浏览器半边，web 平台）                                    │
+│   ├─ 胶囊 + 菜单 + 面板（React，挂在会话输入框上方）                  │
+│   └─ 直接读本机服务：http://127.0.0.1:8788/*                         │
+└──────────────────────────────────────────────────────────────────────┘
+                │                                     ▲
+                │ spawn                               │ HTTP (loopback)
+                ▼                                     │
+     ┌────────────────────────┐            ┌──────────┴───────────┐
+     │ mifit_mcp.py           │            │ 浏览器               │
+     │  ├─ 云端通道 hlth.io   │            │  胶囊 / 面板          │
+     │  └─ 本机通道 ext4 直读 │            └──────────────────────┘
+     └────────────────────────┘
+```
+
+三条判定链：
+
+1. **该不该显示胶囊**：DSH 的插件 bundle 是 profile 级的，所有工作区都会加载。`index.js` 用「会话目录名 = 工作区路径的编码」判断当前会话是否属于本工作区，再把结果给前端。`MIFIT_WORKSPACE` 留空 = 所有会话都显示。
+2. **服务是否活着**：`unknown → starting → up / down / port_conflict` 状态机；路由被访问时补一次后台探活，另有 30s 看门狗。端口被别人占了只报告，不抢。
+3. **数据从哪来**：面板每个区块都标注来源（`本机镜像` / `hlth.io.mi.com`）与粒度（1 分钟 / 1 秒），避免把聚合值当原始值。
+
+细节见 [`docs/ARCHITECTURE.md`](./docs/ARCHITECTURE.md)，接口见 [`docs/API.md`](./docs/API.md)，设计令牌见 [`docs/DESIGN.md`](./docs/DESIGN.md)。
+
+---
+
+## 文件说明
+
+仓库里每个文件都是干什么的、为什么在这里：
+
+| 文件 | 作用 | 说明 |
+| --- | --- | --- |
+| `index.js` | **Host 半边**：探活本机服务、必要时拉起 Python、30s 看门狗、注册 `GET /api/mifit/scope`、配置解析（env > `config.local.json` > 默认值） | DSH 主进程加载；改完要重载插件或重启 DSH |
+| `client.js` | **浏览器半边**：胶囊、菜单、六块面板、图表（心率 / 睡眠 / 海拔 / 逐秒）、同步与续期、导出 CSV、复制摘要、设计令牌与全部 `mf-*` 样式 | 单文件 bundle（约 150KB），只在 web 平台加载 |
+| `cordis.patch.yml` | DSH 的插件补丁：声明入口与客户端注入点 | 不要手改，除非要改注入的 UI 包 |
+| `package.json` | 包元信息、`exports`、`files`（决定发布内容）、`scripts`（check / selfcheck / test:*）、`dsh.client` 注入声明 | `engines` 写明 Node 与 DSH 版本范围 |
+| `config.example.json` | 配置模板（`home` / `script` / `python` / `workspace` / `autostart`） | 复制成 `config.local.json` 再改；后者已被忽略 |
+| `config.local.json` | **本机**真实路径（不提交） | 只在你自己的机器上存在 |
+| `locale/zh.json` · `locale/en.json` | 界面文案（中文 / 英文） | 新增文案要两边都加，缺键回退中文 |
+| `icon.svg` | 插件图标（DSH 插件管理页显示） | 纯矢量，无外部资源 |
+| `docs/ARCHITECTURE.md` | 进程模型、状态机、工作区判定三态、数据粒度对照、测试策略 | 改架构时同步更新 |
+| `docs/API.md` | `scope` 路由全字段、13 条本机路由、错误约定、同步耗时参考 | 改路由/字段必须同步 |
+| `docs/DESIGN.md` | 设计令牌表、组件清单、交互规则（toast 三种停留、菜单 portal 的原因）、可访问性 | 改样式前先看这里 |
+| `selfcheck.mjs` | 端到端自检：路由结构、405/403、`no-store`、工作区编码、服务状态可观测 | 需要 DSH 在跑 |
+| `test_profile.mjs` | 海拔剖面模型与渲染（真数据 + 真组件） | 19 条断言 |
+| `test_toast.mjs` | 胶囊/菜单/面板状态机：同步、401 续期、busy 文案、去重、粘贴登录、清除登录态 | 22 条断言 |
+| `test_export.mjs` | CSV 拼装（RFC 4180 转义、时不可解析的行、空数据）与导出/复制接线 | 19 条断言 |
+| `render_smoke.mjs` · `render_day.mjs` · `render_detail.mjs` | 把面板 / 这一天 / 明细渲染成独立 HTML，供肉眼比对 | 开发期用的视觉冒烟，不进发布包 |
+| `README.md` | 这一份：是什么、怎么装、怎么用、API、兼容性、排错 | — |
+| `LICENSE` | MIT | 可商用、可改，保留版权声明 |
+| `.gitignore` | 排除 `node_modules/`、`config.local.json`、`client.notes.md`、`.data/`、渲染产物 | 个人数据不进仓库 |
+
+---
+
+## 安装
+
+### 1. 前置条件
+
+| 项 | 要求 | 说明 |
+| --- | --- | --- |
+| DSH | ≥ `0.2.2-rc.3`、< `0.3.0` | 宿主读取插件的 `dsh.client` 字段挂载浏览器半边 |
+| Node.js | ≥ 20 | Host 半边的 `fetch` / `AbortController` |
+| Python | 3.10+ | 跑 `scripts/mifit_mcp.py`；只用标准库 |
+| 安卓数据（可选） | Windows + Androws 安卓虚拟机 | 只有「逐秒 + 完整 GPS」需要它；没有也能用云端通道 |
+
+### 2. 放插件
+
+三种拿到代码的方式，任选一种：
+
+```bash
+# A. 从发行版下载（推荐给只想用的）
+#    到 Releases 页下载 dsh-plugin-mifit-<version>.zip，解压到插件目录
+
+# B. 克隆
+git clone https://github.com/mengxing123456789/dsh-plugin-mifit.git \
+  "<dsh profile>/plugins/dsh-plugin-mifit"
+
+# C. 作为 npm 依赖（GitHub Packages）
+npm config set @mengxing123456789:registry https://npm.pkg.github.com
+npm i @mengxing123456789/dsh-plugin-mifit --registry https://npm.pkg.github.com
+```
+
+目录结构：
+
+```
+<dsh profile>/plugins/dsh-plugin-mifit/
+├── index.js           Host 半边
+├── client.js          浏览器半边
+├── package.json       插件清单（含 dsh 字段）
+├── icon.svg           插件图标
+├── locale/*.json      中英文文案
+├── cordis.patch.yml   挂载补丁
+├── selfcheck.mjs      自检
+└── test_*.mjs         测试
+```
+
+### 3. 配置
+
+两种方式，**环境变量优先级更高**：
+
+- 环境变量：`MIFIT_HOME` / `MIFIT_SCRIPT` / `MIFIT_PYTHON` / `MIFIT_WORKSPACE` / `MIFIT_SESSIONS` / `MIFIT_AUTOSTART`
+- 插件目录下的 `config.local.json`（已被 `.gitignore` 排除，放本机特有路径）
+
+最小可用（只走云端，不碰安卓镜像）：
+
+```json
+{
+  "home": "D:/mifit",
+  "script": "D:/mifit/scripts/mifit_mcp.py",
+  "python": "python"
+}
+```
+
+完整字段：
+
+| 键 / 环境变量 | 默认 | 作用 |
+| --- | --- | --- |
+| `home` / `MIFIT_HOME` | 当前工作目录 | 数据与脚本根目录；Python 侧也读它 |
+| `script` / `MIFIT_SCRIPT` | `$MIFIT_HOME/scripts/mifit_mcp.py` | 本机服务脚本 |
+| `python` / `MIFIT_PYTHON` | `win32: python`，其它 `python3` | 解释器 |
+| `workspace` / `MIFIT_WORKSPACE` | 空 | 只在指定工作区的会话里显示胶囊；留空 = 全局显示 |
+| `sessions` / `MIFIT_SESSIONS` | `~/.dsh/sessions` | DSH 会话目录，用于工作区判定 |
+| `autostart` / `MIFIT_AUTOSTART` | `1` | `0` = 不自动拉起服务（自己先跑起来） |
+
+---
+
+## 使用
+
+1. 会话输入框上方出现胶囊：`● 小米运动健康 · 刚刚`。
+2. 点胶囊 → 菜单：`同步` / `云端全量` / `详情` / `换账号` / `免扫码续期` / `显示本机数据` / `清除登录态`。
+3. `详情` 打开面板；面板头部常驻标题与 ✕，主体滚动，滚过 120px 出现「↑ 顶部」。
+4. 面板里：连接状态 → 云端数据九宫格 → 「这一天」曲线与睡眠 → 记录表（可展开行）→ 底部同步/校验/导出。
+5. `Esc` 关闭面板；`Tab` 在按钮间移动，`Enter` 触发。
+
+---
+
+## 数据与隐私
+
+- 所有请求都走 `127.0.0.1` 回环，插件不上传任何数据，也没有埋点。
+- 云端登录态（`serviceToken` / `passToken`）由 Python 服务保存在本机数据目录，插件不复制、不打印。
+- `src` 里没有任何第三方 CDN；字体用系统字体栈。
+- 「清除登录态」只删本机 token，不会影响你手机上的登录。
+
+---
+
+## HTTP API
+
+插件自己只注册一个路由；其余都在本机服务上，供面板直接调用。
+
+| 方法 | 路径 | 归属 | 说明 |
+| --- | --- | --- | --- |
+| GET | `/api/mifit/scope` | 插件 | 胶囊可见性：`sessionActive` / `scope` / `service` / `hint` |
+| GET | `/health` | 本机服务 | 探活；`server.name === 'mifit'`、`records`、`vhd` |
+| GET | `/activities` | 本机服务 | 运动记录列表 |
+| GET | `/series` | 本机服务 | 逐秒序列（本机镜像） |
+| GET | `/cloud/status` | 本机服务 | 云端登录态 |
+| GET | `/cloud/summary` | 本机服务 | 云端数据面（13 类 key 的落盘行数） |
+| GET | `/cloud/latest` / `/cloud/day` | 本机服务 | 最近一次 / 指定日期 |
+| POST | `/cloud/sync` | 本机服务 | 增量或全量同步（`mode`） |
+| POST | `/cloud/refresh` | 本机服务 | `passToken` 免扫码续期 |
+| POST | `/cloud/login` / `/cloud/logout` | 本机服务 | 扫码登录 / 清除登录态 |
+| POST | `/cloud/sms/start` / `/cloud/sms/verify` | 本机服务 | 短信登录两步 |
+| GET | `/cloud/check` | 本机服务 | 本机逐秒均值 × 云端聚合值对照 |
+
+返回字段与错误码见 [`docs/API.md`](./docs/API.md)。
+
+---
+
+## 开发
+
+```bash
+# 语法
+node --check index.js && node --check client.js
+
+# 自检（需要 DSH Web 在跑；MIFIT_WORKSPACE 指到你的工作区）
+node selfcheck.mjs http://127.0.0.1:56110
+
+# 浏览器半边的单元测试（需要 react@18 / react-dom@18 / jsdom@24）
+export MIFIT_TEST_DEPS=file:///C:/deps/node_modules
+node test_profile.mjs ./client.js     # 19 条：海拔剖面模型与渲染
+node test_toast.mjs   ./client.js     # 22 条：胶囊 / 菜单 / 面板状态机
+node test_export.mjs  ./client.js     # 19 条：CSV 拼装与导出接线
+```
+
+Windows PowerShell 里把 `export` 换成 `$env:MIFIT_TEST_DEPS = "file:///C:/deps/node_modules"`。
+
+`render_smoke.mjs` / `render_day.mjs` / `render_detail.mjs` 是渲染冒烟脚本，把面板结构打进 HTML 便于肉眼比对。
+
+改完浏览器半边，重载插件或刷新页面即可看到；改 Host 半边需要重启 DSH。
+
+---
+
+## 兼容性
+
+| 能力 | Windows | macOS | Linux |
+| --- | --- | --- | --- |
+| 云端通道（全历史 / 同步 / 续期） | ✅ | ✅ | ✅ |
+| 本机镜像（逐秒 + 完整 GPS） | ✅ Androws 镜像 | ⚠️ 需自行提供 dump | ⚠️ 需自行提供 dump |
+| 胶囊 / 面板 UI | ✅ | ✅ | ✅ |
+
+没有安卓镜像时插件的表现：面板里「本机镜像」标注为未连接，逐秒区块自动隐藏，云端区块照常工作——所有本机相关的能力都是可降级的，不会因为缺一块就整个不显示。
+
+---
+
+## 故障排查
+
+| 现象 | 原因 | 处理 |
+| --- | --- | --- |
+| 胶囊完全不出现 | 当前会话不在 `MIFIT_WORKSPACE` 里 | 把 `workspace` 留空（全局显示）或改成你的工作区路径 |
+| 面板显示「服务状态 down（script_missing）」 | `script` 路径不对 | 配 `script` 指到 `mifit_mcp.py` |
+| `port_conflict` | 8788 被别的程序占用 | 改 `MIFIT_PORT`（同时给 Python 传 `--http`） |
+| `autostart_off` | 设了 `MIFIT_AUTOSTART=0` | 自己跑：`python mifit_mcp.py --http 8788` |
+| 同步报 401 且续期失败 | `passToken` 也过期了 | 菜单里「换账号 / 重新登录」 |
+| 本机 MP3 被下载管理器抢走 | 浏览器接管了回环请求 | 把 `127.0.0.1` 加进下载管理器的例外列表 |
+
+---
+
+## 路线图
+
+- [x] 面板内导出 CSV（心率 + 睡眠，本地生成）
+- [ ] 面板内导出 GPX（逐秒 GPS）
+- [ ] 训练负荷曲线（周 TSS 堆叠）与 ACWR 提示
+- [ ] 多设备来源标注（手环 / 手表 / 手机）
+- [ ] 本机镜像的跨平台 dump 适配层
+
+---
+
+## 许可
+
+[MIT](./LICENSE) © 2026 mengxing123456789
+
+---
+
+## English quick start
+
+A DSH plugin that surfaces Mi Fitness data inside the chat UI: activity list, 1-second series, sleep stages, GPS tracks and elevation profile. Host half (`index.js`) keeps `mifit_mcp.py` alive and answers `/api/mifit/scope`; browser half (`client.js`) renders the capsule and the panel.
+
+```jsonc
+// package.json is already a valid DSH plugin manifest
+// configure paths either by env vars or ./config.local.json
+{ "home": "D:/mifit", "python": "python" }
+```
+
+Requires Node ≥ 20 and Python 3.10+. The cloud channel works everywhere; the local mirror (1 Hz + GPS) needs a Windows host with an Androws VM, and degrades gracefully when absent. Nothing leaves `127.0.0.1`.
