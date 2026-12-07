@@ -1,0 +1,3 @@
+- insert:
+    - id: mifit-connector
+      name: '@local/dsh-plugin-mifit'
