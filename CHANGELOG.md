@@ -1,0 +1,29 @@
+# 更新日志
+
+遵循 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/) 与[语义化版本](https://semver.org/lang/zh-CN/)。
+
+## [1.1.0] — 2026-12-07
+
+### 新增
+- **导出 CSV**：「这一天」卡内一键导出 1 分钟心率与睡眠分期（`kind / time / value / unit / extra` 五列，RFC 4180 转义，带 BOM 便于 Excel 直开）。全部在浏览器本地拼装，不经后端、不上传。
+- **复制摘要**：底部按钮把服务状态、云端与镜像条数、当天心率点数与睡眠段数拼成 Markdown，写入剪贴板。
+- `test_export.mjs`：19 条断言，覆盖 CSV 转义、时间不可解析的行、空数据与导出接线。
+- `CHANGELOG.md`、README「文件说明」表（逐文件说明用途）。
+
+### 修改
+- README 补全：安装三种途径（发行版 / clone / GitHub Packages）、开发命令、逐文件说明。
+- 许可年份与 `LICENSE` 对齐（2026）。
+
+### 修复
+- 导出按钮在数据未载入时不再出现（避免点出空表）。
+
+## [1.0.0] — 2026-12-06
+
+首个公开版本。
+
+### 新增
+- Host 半边：本机服务探活、自动拉起 Python、30s 看门狗、`GET /api/mifit/scope`、配置层（env > `config.local.json` > 默认值）、工作区作用域判定（`workspace` / `global`）。
+- 浏览器半边：胶囊 + 菜单 + 六块面板（连接 / 云端数据 / 这一天 / 记录表 / 明细 / 底部操作）、1 分钟心率面积图、睡眠分期色带、逐秒曲线、海拔剖面（逐公里台阶 + 坡度色带）。
+- 云端同步：增量 / 全量两种模式、进度与耗时、401 自动用 `passToken` 续票并重试一次。
+- 设计令牌体系与 `mf-*` 组件层，跟随宿主暗/亮主题。
+- 测试：`selfcheck.mjs`（端到端 8 项）、`test_profile.mjs`（19）、`test_toast.mjs`（22）、三个渲染冒烟脚本。
