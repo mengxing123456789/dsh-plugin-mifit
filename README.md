@@ -68,7 +68,7 @@
 2. **服务是否活着**：`unknown → starting → up / down / port_conflict` 状态机；路由被访问时补一次后台探活，另有 30s 看门狗。端口被别人占了只报告，不抢。
 3. **数据从哪来**：面板每个区块都标注来源（`本机镜像` / `hlth.io.mi.com`）与粒度（1 分钟 / 1 秒），避免把聚合值当原始值。
 
-细节见 [`docs/ARCHITECTURE.md`](./docs/ARCHITECTURE.md)，接口见 [`docs/API.md`](./docs/API.md)，设计令牌见 [`docs/DESIGN.md`](./docs/DESIGN.md)。
+细节见 [`docs/ARCHITECTURE.md`](./docs/ARCHITECTURE.md)，接口见 [`docs/API.md`](./docs/API.md)，设计令牌见 [`docs/DESIGN.md`](./docs/DESIGN.md)，发版见 [`docs/PUBLISHING.md`](./docs/PUBLISHING.md)。
 
 ---
 
@@ -89,6 +89,8 @@
 | `docs/ARCHITECTURE.md` | 进程模型、状态机、工作区判定三态、数据粒度对照、测试策略 | 改架构时同步更新 |
 | `docs/API.md` | `scope` 路由全字段、13 条本机路由、错误约定、同步耗时参考 | 改路由/字段必须同步 |
 | `docs/DESIGN.md` | 设计令牌表、组件清单、交互规则（toast 三种停留、菜单 portal 的原因）、可访问性 | 改样式前先看这里 |
+| `docs/PUBLISHING.md` | 发版流程：Release（tag + zip + CHANGELOG）、GitHub Packages（scope 包名与 `write:packages` 权限）、版本号约定 | 发新版本照着走 |
+| `CHANGELOG.md` | 每个版本做了什么（Keep a Changelog 格式） | Releases 正文直接抄这里 |
 | `selfcheck.mjs` | 端到端自检：路由结构、405/403、`no-store`、工作区编码、服务状态可观测 | 需要 DSH 在跑 |
 | `test_profile.mjs` | 海拔剖面模型与渲染（真数据 + 真组件） | 19 条断言 |
 | `test_toast.mjs` | 胶囊/菜单/面板状态机：同步、401 续期、busy 文案、去重、粘贴登录、清除登录态 | 22 条断言 |
@@ -123,7 +125,7 @@
 git clone https://github.com/mengxing123456789/dsh-plugin-mifit.git \
   "<dsh profile>/plugins/dsh-plugin-mifit"
 
-# C. 作为 npm 依赖（GitHub Packages）
+# C. 作为 npm 依赖（GitHub Packages，需先按 docs/PUBLISHING.md 发一次包）
 npm config set @mengxing123456789:registry https://npm.pkg.github.com
 npm i @mengxing123456789/dsh-plugin-mifit --registry https://npm.pkg.github.com
 ```
