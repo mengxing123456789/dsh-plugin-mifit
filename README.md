@@ -77,8 +77,10 @@
 ## 架构
 
 <p align="center">
-  <img src="./docs/images/architecture.svg" alt="dsh-plugin-mifit 架构：DSH 宿主进程（index.js）、浏览器（client.js）、本机 Python 服务（mifit_mcp.py），以及云端与本机两条数据通道" width="100%">
+  <img src="./docs/images/architecture.png" alt="dsh-plugin-mifit 架构：DSH 宿主进程（index.js）、浏览器（client.js）、本机 Python 服务（mifit_mcp.py），以及云端与本机两条数据通道" width="100%">
 </p>
+
+<p align="center"><sub>矢量版：<a href="./docs/images/architecture.svg">docs/images/architecture.svg</a>（可无限放大，改图直接编辑这个文件）</sub></p>
 
 图里三件事：`index.js` 只管进程与作用域，从不进浏览器；`client.js` 在浏览器里画界面，**直接**打回环 `127.0.0.1:8788`；Python 服务同时握着云端接口与 Androws 的 ext4 镜像，两条通道各自标来源与粒度。
 
