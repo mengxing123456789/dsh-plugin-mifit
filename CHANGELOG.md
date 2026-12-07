@@ -2,6 +2,11 @@
 
 遵循 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/) 与[语义化版本](https://semver.org/lang/zh-CN/)。
 
+## [1.3.3] — 2026-12-07
+
+### 修复
+- npm 包不再包含 `service/__pycache__/*.pyc`：`files` 增加 `!**/__pycache__` 负向排除（1.3.2 首次发布时把本地字节码带了进去；包版本不可覆盖，故以 1.3.3 重发）。
+
 ## [1.3.2] — 2026-12-07
 
 ### 新增
