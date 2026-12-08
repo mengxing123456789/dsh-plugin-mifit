@@ -1,0 +1,10 @@
+# 统一换行符：仓库里一律 LF。Windows 上 core.autocrlf=true 时 git archive 会把
+# 文本文件转成 CRLF 再打包，导出包与仓库 blob 字节不一致，下游校验/镜像会对不上。
+* text=auto eol=lf
+*.ps1 text eol=crlf
+*.bat text eol=crlf
+*.cmd text eol=crlf
+*.png binary
+*.jpg binary
+*.zip binary
+*.tgz binary

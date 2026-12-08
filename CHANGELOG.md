@@ -1,7 +1,14 @@
-# 更新日志
+﻿# 更新日志
 
 遵循 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/) 与[语义化版本](https://semver.org/lang/zh-CN/)。
 
+## [1.5.3] - 2026-12-08
+
+### Fixed — 发布包与仓库字节一致
+
+- 新增 `.gitattributes`（`* text=auto eol=lf`，`.ps1/.bat/.cmd` 保持 CRLF），固定仓库内的换行符。
+- 起因：Windows 上 `core.autocrlf=true` 时 `git archive` 会把 `client.js` 转成 CRLF 再打包，Release 附件的 `client.js` 是 187,492 B，而仓库里的 blob 是 184,008 B —— 内容等价但字节不同，下游做校验/镜像会对不上。1.5.3 起导出包与 tag 逐字节一致，已复核。
+- 无功能改动，测试仍为 97 条全过。
 ## [1.5.2] - 2026-12-08
 
 ### Added — 效率因子 EF（训练卡）
