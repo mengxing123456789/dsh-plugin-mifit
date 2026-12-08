@@ -1276,6 +1276,10 @@ function kmProfileModel(gps, opts) {
     .mf-weeks__col:hover .mf-weeks__bar { background: var(--mf-accent-soft); }
     .mf-weeks__lab { font-size: 10px; line-height: 12px; color: var(--mf-text-3); text-align: center; font-variant-numeric: tabular-nums; }
     .mf-weeks__col.is-now .mf-weeks__lab { color: var(--mf-text-2); }
+.mf-ef { margin-top: 14px; padding-top: 12px; border-top: 1px solid var(--mf-line); }
+.mf-ef__head { display: flex; align-items: baseline; gap: 6px; flex-wrap: wrap; margin-bottom: 4px; }
+.mf-ef__val { font-size: 16px; line-height: 20px; font-weight: 500; font-variant-numeric: tabular-nums; color: var(--mf-text); }
+.mf-ef__unit { font-size: var(--mf-fs-1); line-height: 14px; color: var(--mf-text-3); }
       .mf-kv { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 0 18px; }
       .mf-kv.is-list { grid-template-columns: 1fr; gap: 0; margin-bottom: 10px; }
       .mf-kv__row { display: flex; justify-content: space-between; gap: 8px; padding: 5px 0; border-bottom: 1px solid var(--mf-border); }
@@ -1522,6 +1526,82 @@ function kmProfileModel(gps, opts) {
         h('div', { className: 'mf-kpi__label' }, label),
         h('div', { className: 'mf-kpi__value' }, num, unit ? h('span', { className: 'mf-kpi__unit' }, unit) : null),
         h('div', { className: 'mf-kpi__sub' }, sub || ''),
+      )
+    }
+
+    // 效率因子 EF = 速度(m/min) ÷ 心率(bpm)。同样的心率跑得更快，EF 更高。
+    // 取「每周中位数」而不是均值：一次高温或爬坡的课次不该把整周拉偏。
+    // 只收 3:00–15:00/km（180–900 s/km）且心率 80–210 的课次：走跑走和放松跑会污染分子分母。
+    function efficiencyModel(items, opts) {
+      const o = opts || {}
+      const span = o.weeks || 8
+      const list = Array.isArray(items) ? items : []
+      const buckets = new Map()
+      list.forEach((a) => {
+        const pace = Number(a && a.pace_s_per_km)
+        const hr = Number(a && a.avg_hr)
+        const date = String((a && a.date) || '')
+        if (!(pace >= 180 && pace <= 900) || !(hr >= 80 && hr <= 210) || !/^\d{4}-\d{2}-\d{2}$/.test(date)) return
+        const t = Date.parse(date + 'T00:00:00')
+        if (!Number.isFinite(t)) return
+        const dow = (new Date(t).getDay() + 6) % 7
+        const monday = new Date(t - dow * 86400000).toISOString().slice(0, 10)
+        const ef = (60000 / pace) / hr
+        if (!buckets.has(monday)) buckets.set(monday, [])
+        buckets.get(monday).push(ef)
+      })
+      const median = (arr) => {
+        const v = arr.slice().sort((a, b) => a - b)
+        const mid = v.length >> 1
+        return v.length % 2 ? v[mid] : (v[mid - 1] + v[mid]) / 2
+      }
+      const all = Array.from(buckets.keys()).sort().map((week) => {
+        const efs = buckets.get(week)
+        return { week, ef: median(efs), n: efs.length }
+      })
+      const weeks = all.slice(-span)
+      const vals = weeks.map((w) => w.ef)
+      const min = vals.length ? Math.min.apply(null, vals) : 0
+      const max = vals.length ? Math.max.apply(null, vals) : 0
+      const now = weeks.length ? weeks[weeks.length - 1] : null
+      const ref = weeks.length >= 5 ? weeks[weeks.length - 5] : null
+      const deltaPct = now && ref && ref.ef > 0 ? Math.round((now.ef / ref.ef - 1) * 1000) / 10 : null
+      return {
+        ok: weeks.length >= 2,
+        weeks: weeks.map((w) => ({ week: w.week, ef: w.ef, n: w.n, pct: max > min ? (w.ef - min) / (max - min) : 0.5 })),
+        now, ref, deltaPct, min, max,
+        n: weeks.reduce((acc, w) => acc + w.n, 0),
+      }
+    }
+
+    // 「效率因子」小卡：训练卡里的一段，单独成组件便于渲染验收。
+    function EfCard(props) {
+      const eff = props && props.eff
+      if (!eff || !eff.ok) return null
+      const delta = eff.deltaPct
+      return h('div', { className: 'mf-ef' },
+        h('div', { className: 'mf-ef__head' },
+          h('span', {
+            className: 'mf-card__title',
+            title: '效率因子 EF = 速度(m/min) ÷ 心率(bpm)：同样的心率能跑得更快，EF 就更高。取每周课次 EF 的中位数，避免单次高温、爬坡或放松跑把整周拉偏',
+          }, '效率因子 EF'),
+          h('span', { className: 'mf-ef__val' }, eff.now.ef.toFixed(2)),
+          h('span', { className: 'mf-ef__unit' }, 'm/min ÷ bpm'),
+          delta === null ? null : h('span', {
+            className: 'mf-tag',
+            title: '本周 vs 4 周前（' + eff.ref.week + ' → ' + eff.now.week + '）的中位 EF',
+          }, (delta >= 0 ? '+' : '') + delta + '%')),
+        h(Sparkline, {
+          cfg: buildChart(eff.weeks.map((w, i) => ({ x: i, y: w.ef })), { w: 320, h: 56 }),
+          color: C.accent,
+          maxLabel: '最高 ' + eff.max.toFixed(2),
+          minLabel: '最低 ' + eff.min.toFixed(2),
+          aria: '近 ' + eff.weeks.length + ' 周效率因子曲线，本周 ' + eff.now.ef.toFixed(2)
+            + (delta === null ? '' : '，较 4 周前' + (delta >= 0 ? '升' : '降') + ' ' + Math.abs(delta) + '%'),
+        }),
+        h('div', { className: 'mf-note is-tight' },
+          '近 ' + eff.weeks.length + ' 周每周中位 EF（样本 ' + eff.n + ' 次）。数值越大＝同等心率跑得越快；'
+          + '短期受气温、路线、疲劳影响，看 4–8 周趋势才有意义。'),
       )
     }
 
@@ -2375,6 +2455,7 @@ const [scrolled, setScrolled] = useState(0)      // 面板正文已滚动距离�
       const cloudView = cloudFiltered.slice(0, visibleCount)
       const localView = sortByDate(local, sortDir)
       const tr = trainingModel(rows)
+      const eff = efficiencyModel(rows)
 
       // 胶囊本体：只显示「● 小米运动健康 · 8 分钟前」，条数一律不显示（用户要求），
       // 动作全部收进上拉菜单（像权限选择器那样）。
@@ -3041,6 +3122,8 @@ const [scrolled, setScrolled] = useState(0)      // 面板正文已滚动距离�
             },
               h('div', { className: 'mf-weeks__bar', style: { height: Math.max(2, Math.round(w.pct * 0.36)) + 'px' } }),
               h('div', { className: 'mf-weeks__lab' }, w.lab)))),
+          // 有氧效率趋势：跑量之外的另一条「练到了没有」的证据。
+          eff.ok ? h(EfCard, { eff }) : null,
           tr.race ? h('div', { className: 'mf-card__foot' },
             h('div', {
               className: 'mf-card__title',
@@ -3378,11 +3461,11 @@ const [scrolled, setScrolled] = useState(0)      // 面板正文已滚动距离�
           filterByRange, sortByDate, seriesToSamples, buildChart, typeLabel,
           dayHrToPoints, stageTimeline, shiftDate, clockLabel, parseClock, trackPath,
           splitsSummary, kmProfileModel, gradeTone,
-          trainingModel, fmtHours,
+          trainingModel, efficiencyModel, fmtHours,
       toCsv, dayCsv,
         }
         // 组件也给验收脚本一份：react-dom/server 直接渲染字符串，不必开整个面板。
-        window.__mifitComponents = { KmProfile, Sparkline }
+        window.__mifitComponents = { KmProfile, Sparkline, EfCard }
       }
     } catch (e) { /* 只读环境忽略 */ }
 

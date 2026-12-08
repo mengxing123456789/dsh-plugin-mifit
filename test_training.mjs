@@ -66,6 +66,45 @@ check('单条数据标「样本不足」', one.acwrKnown === false && one.acwr =
 check('无连续天数时 streak = 0 且不参与展示', P.trainingModel(fixture, { today: '2026-12-20' }).streak === 0)
 check('fmtHours：0 / 1.0 / 10', P.fmtHours(0) === '0' && P.fmtHours(3600) === '1.0' && P.fmtHours(36800) === '10')
 
+/* ---- 效率因子 EF ---- */
+const efBase = (date, pace, hr) => ({ date, pace_s_per_km: pace, avg_hr: hr })
+check('EF 基本换算：360 s/km + 150 bpm = 1.111', Math.abs(P.efficiencyModel([
+  efBase('2026-12-07', 360, 150), efBase('2026-11-30', 360, 150),
+]).now.ef - 4 / 3.6) < 1e-9)
+
+const efMed = P.efficiencyModel([
+  efBase('2026-12-01', 400, 150), // 1.000
+  efBase('2026-12-02', 300, 150), // 1.333
+  efBase('2026-12-03', 200, 100), // 3.000（同周离群）
+  efBase('2026-11-24', 360, 150),
+])
+check('每周取中位数，离群课次不拉偏', Math.abs(efMed.weeks[efMed.weeks.length - 1].ef - 4 / 3) < 1e-9,
+  efMed.weeks.map((x) => x.ef.toFixed(3)).join(' / '))
+
+const efFilter = P.efficiencyModel([
+  efBase('2026-12-07', 100, 150), efBase('2026-12-07', 1200, 150),
+  efBase('2026-12-07', 360, 60), efBase('', 360, 150), { date: '2026-12-07' },
+  efBase('2026-11-30', 360, 150),
+])
+check('过滤：配速 <3:00 或 >15:00、心率 <80、缺日期都不计入', efFilter.n === 1, 'n=' + efFilter.n)
+
+const efWeeks = ['2026-11-09', '2026-11-16', '2026-11-23', '2026-11-30'].map((d) => efBase(d, 360, 150))
+efWeeks.push(efBase('2026-12-07', 300, 150)) // 1.333 → 比 4 周前的 1.111 高 20%
+const efDelta = P.efficiencyModel(efWeeks)
+check('4 周前对比：1.111 → 1.333 = +20%', efDelta.deltaPct === 20, String(efDelta.deltaPct))
+
+check('周数上限 8 且按周升序', (() => {
+  const start = Date.parse('2026-10-05T00:00:00')
+  const many = []
+  for (let i = 0; i < 10; i += 1) {
+    many.push(efBase(new Date(start + i * 7 * 86400000).toISOString().slice(0, 10), 360, 150))
+  }
+  const m = P.efficiencyModel(many)
+  return m.weeks.length === 8 && m.weeks.every((x, i, a) => i === 0 || a[i - 1].week < x.week)
+})())
+
+check('不足两周时 ok=false（不渲染）', P.efficiencyModel([efBase('2026-12-07', 360, 150)]).ok === false)
+
 const failed = results.filter((r) => !r[1])
 console.log('\n' + (failed.length ? 'FAILED (' + failed.length + ')' : 'ALL PASS (' + results.length + ')'))
 process.exit(failed.length ? 1 : 0)

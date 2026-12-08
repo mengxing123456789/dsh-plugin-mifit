@@ -149,6 +149,23 @@ const flatHtml = renderToStaticMarkup(React.createElement(comps.KmProfile, {
 }))
 check('平路不刷等效配速（GAP≈实际）', !flatHtml.includes('等效平地配速'))
 
+/* ---- 效率因子卡（训练卡里那一段，抽成组件后可单独渲染验收）---- */
+check('组件入口暴露 EfCard', !!(comps && comps.EfCard))
+const efFixture = {
+  ok: true,
+  weeks: [
+    { week: '2026-11-30', ef: 1.2, n: 3, pct: 0 },
+    { week: '2026-12-07', ef: 1.25, n: 4, pct: 1 },
+  ],
+  now: { week: '2026-12-07', ef: 1.25, n: 4 },
+  ref: { week: '2026-11-30', ef: 1.2, n: 3 },
+  deltaPct: 4.2, min: 1.2, max: 1.25, n: 7,
+}
+const efHtml = renderToStaticMarkup(React.createElement(comps.EfCard, { eff: efFixture }))
+check('EF 卡渲染数值、涨跌与样本量', efHtml.includes('效率因子 EF') && efHtml.includes('1.25')
+  && efHtml.includes('+4.2%') && efHtml.includes('样本 7 次'))
+check('EF 卡样本不足时返回 null', comps.EfCard({ eff: { ok: false } }) === null)
+
 const failed = results.filter((r) => !r[1])
 console.log('\n' + (failed.length ? 'FAILED ' + failed.map((r) => r[0]).join(' / ') : 'ALL PASS (' + results.length + ')'))
 process.exit(failed.length ? 2 : 0)
