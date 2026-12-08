@@ -2,6 +2,16 @@
 
 遵循 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/) 与[语义化版本](https://semver.org/lang/zh-CN/)。
 
+## [1.4.5] - 2026-12-08
+
+### Fixed — 测试不再依赖「本机正在跑服务」
+
+- `test_profile.mjs` 原先无条件请求 `127.0.0.1:8788/activity` 取一节真课次；
+  CI 上没有本机服务，`fetch failed / ECONNREFUSED 8788` 直接让流水线变红。
+  现在数据来源有优先级：显式传参 > 本机服务（1.5 秒超时）> 仓库内样例，并打印实际来源。
+- 新增 `testdata/profile-sample.json`：10.1 km 课次的**脱敏** GPS 汇总（只有海拔上下界、
+  累计爬升/下降、10 段公里坡度，不含经纬度与逐秒序列），1.8 KB。
+- `MIFIT_OFFLINE=1` 可强制走样例；CI 的 UI 测试步骤已固定设置该变量。
 ## [1.4.4] - 2026-12-08
 
 ### Added — 数据不再「挂载时算一次」

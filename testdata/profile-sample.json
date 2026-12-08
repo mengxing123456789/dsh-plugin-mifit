@@ -1,0 +1,99 @@
+{
+ "_note": "脱敏样例：只保留海拔/GPS 汇总与公里分段，不含经纬度、不含原始逐秒序列；由 2026-12-06 的 10.1 km 课次导出，用于离线测试与 CI。",
+ "gps": {
+  "available": true,
+  "source": "vhd_gps",
+  "file": "1796548687_22_gps",
+  "bytes": 72045,
+  "points": 4002,
+  "gps_km": 10.116,
+  "alt_min": 32.2,
+  "alt_max": 46.6,
+  "climb_m": 77,
+  "drop_m": 78,
+  "acc_median_m": 9.9,
+  "flatness_note": "累计爬升是 61 秒中位平滑后的值；原始逐秒值会把 ±10 m 的 GPS 垂直噪声当成品升（12-06 原始 1677 m / 平滑 77 m）",
+  "km_profile": [
+   {
+    "km": 1,
+    "sec": 379,
+    "ele_start": 41,
+    "ele_end": 41.7,
+    "net_m": 0.7,
+    "grade_pct": 0.07
+   },
+   {
+    "km": 2,
+    "sec": 379,
+    "ele_start": 41.7,
+    "ele_end": 41.8,
+    "net_m": 0.1,
+    "grade_pct": 0.01
+   },
+   {
+    "km": 3,
+    "sec": 384,
+    "ele_start": 41.8,
+    "ele_end": 40.1,
+    "net_m": -1.7,
+    "grade_pct": -0.17
+   },
+   {
+    "km": 4,
+    "sec": 384,
+    "ele_start": 37,
+    "ele_end": 39,
+    "net_m": 2.1,
+    "grade_pct": 0.21
+   },
+   {
+    "km": 5,
+    "sec": 403,
+    "ele_start": 40.2,
+    "ele_end": 38.6,
+    "net_m": -1.6,
+    "grade_pct": -0.16
+   },
+   {
+    "km": 6,
+    "sec": 408,
+    "ele_start": 38.6,
+    "ele_end": 34.9,
+    "net_m": -3.7,
+    "grade_pct": -0.37
+   },
+   {
+    "km": 7,
+    "sec": 421,
+    "ele_start": 35.9,
+    "ele_end": 34.2,
+    "net_m": -1.7,
+    "grade_pct": -0.17
+   },
+   {
+    "km": 8,
+    "sec": 411,
+    "ele_start": 37.2,
+    "ele_end": 37.5,
+    "net_m": 0.2,
+    "grade_pct": 0.02
+   },
+   {
+    "km": 9,
+    "sec": 395,
+    "ele_start": 37,
+    "ele_end": 37.7,
+    "net_m": 0.7,
+    "grade_pct": 0.07
+   },
+   {
+    "km": 10,
+    "sec": 396,
+    "ele_start": 36.3,
+    "ele_end": 40.2,
+    "net_m": 3.9,
+    "grade_pct": 0.39
+   }
+  ]
+ }
+}

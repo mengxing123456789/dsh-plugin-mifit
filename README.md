@@ -299,6 +299,9 @@ npm run check     # 只做语法检查
 
 不想装依赖时，也可以用 `MIFIT_TEST_DEPS` 指向任意装好这三个包的 `node_modules` 目录。CI 上跑的就是 `npm ci && npm test`。
 
+海拔剖面那套测试默认会去 `127.0.0.1:8788` 取一节真课次（1.5 秒超时）；没有本机服务时自动落到
+`testdata/profile-sample.json`（脱敏样例，无经纬度）。想强制离线：`MIFIT_OFFLINE=1 npm test`。
+
 `render_smoke.mjs` / `render_day.mjs` / `render_detail.mjs` 是渲染冒烟脚本，把面板结构打进 HTML 便于肉眼比对。
 
 改完浏览器半边，重载插件或刷新页面即可看到；改 Host 半边需要重启 DSH。

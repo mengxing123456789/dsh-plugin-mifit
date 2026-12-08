@@ -59,12 +59,28 @@ check('纯函数入口暴露（kmProfileModel / gradeTone）', !!(pure && pure.k
 check('组件入口暴露（KmProfile）', !!(comps && comps.KmProfile))
 
 // 真数据：优先用传进来的 JSON，否则从本机服务取最近一节课。
+// 数据来源优先级：显式传入的 JSON > 本机服务（1.5s 超时）> 仓库内的脱敏样例。
+// CI 设 MIFIT_OFFLINE=1 直接用样例，结果就与开发机的服务状态无关。
+const offline = process.env.MIFIT_OFFLINE === '1'
 let act = null
-if (payloadPath) act = JSON.parse(readFileSync(payloadPath, 'utf8'))
-else {
-  const r = await realFetch('http://127.0.0.1:8788/activity?index=-1&detail=1')
-  act = await r.json()
+let dataSrc = ''
+if (payloadPath) {
+  act = JSON.parse(readFileSync(payloadPath, 'utf8'))
+  dataSrc = 'payload ' + payloadPath
+} else if (!offline) {
+  try {
+    const r = await realFetch('http://127.0.0.1:8788/activity?index=-1&detail=1', { signal: AbortSignal.timeout(1500) })
+    act = await r.json()
+    dataSrc = 'live 127.0.0.1:8788'
+  } catch (e) {
+    console.log('live service unavailable (' + ((e.cause && e.cause.code) || e.name) + '), fallback to testdata/profile-sample.json')
+  }
 }
+if (!act) {
+  act = JSON.parse(readFileSync(new URL('./testdata/profile-sample.json', import.meta.url), 'utf8'))
+  dataSrc = 'fixture testdata/profile-sample.json'
+}
+console.log('数据来源:', dataSrc)
 const gps = act && act.gps
 check('取到 gps 段', !!(gps && gps.available), gps ? ('points=' + gps.points + ' km=' + gps.gps_km) : 'no gps')
 if (!gps || !gps.available) { console.log('FAILED 没有可用于渲染的 gps'); process.exit(2) }

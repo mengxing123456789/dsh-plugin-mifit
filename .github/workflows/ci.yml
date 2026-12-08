@@ -25,6 +25,10 @@ jobs:
         run: npm run check
 
       - name: UI tests (jsdom + real React)
+        # 测试默认会去 127.0.0.1:8788 取一节真课次；CI 上没有本机服务，
+        # 用仓库内脱敏样例跑，结果与机器状态无关。
+        env:
+          MIFIT_OFFLINE: '1'
         run: npm test
 
       - name: Version / changelog consistency
