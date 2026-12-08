@@ -56,6 +56,10 @@ check('比赛预测：5K / 10K / 半马 三条且递增', tr.race && tr.race.lis
 check('比赛预测：样本指向最长课次（11-20 12.0 km）', /11-20/.test(tr.race.from), tr.race.from)
 check('连续训练：昨天跑过 → 1 天', tr.streak === 1, String(tr.streak))
 check('目标区间默认 30–40 km', tr.target[0] === 30 && tr.target[1] === 40)
+check('本月累计 21.0 km / 3 次', tr.totals.month.km === 21 && tr.totals.month.n === 3,
+  tr.totals.month.km + ' / ' + tr.totals.month.n)
+check('本年累计 48.0 km / 6 次', tr.totals.year.km === 48 && tr.totals.year.n === 6,
+  tr.totals.year.km + ' / ' + tr.totals.year.n)
 check('空数据不抛，ACWR 为 null', P.trainingModel([]).acwr === null && P.trainingModel([]).ok === false)
 const one = P.trainingModel([{ date: '2026-12-07', distance_km: 5, duration_s: 1800, train_load: 40 }], { today: TODAY })
 check('单条数据标「样本不足」', one.acwrKnown === false && one.acwr === 4, String(one.acwr))

@@ -585,6 +585,42 @@ window.__ModuleLoader__.load({
       return '#2563eb'
     }
 
+    // 等效平地配速（GAP）：把每公里的坡度换算成等量的平路距离，再重算配速。
+    // 用 Minetti (2002) 的跑步能量代价曲线 Cr(i)（J/kg/m，i 为坡度小数）：
+    //   Cr = 155.4i⁵ − 30.4i⁴ − 43.3i³ + 46.3i² + 19.5i + 3.6，平路 Cr(0) = 3.6
+    // 上坡 1 km 按 Cr(i)/3.6 折算成 >1 km 的等效平地距离，下坡反过来；GAP = Σsec / Σ等效km。
+    // 为什么不用「每爬升 100 m 加 1 km」这类经验折算：那个只对上坡成立，下坡会被算成免费，
+    // 而实际上 −6% 左右最省、更陡反而更费（曲线本身能表达这件事）。
+    function gapModel(gps) {
+      const list = (gps && Array.isArray(gps.km_profile)) ? gps.km_profile : []
+      let sec = 0
+      let eq = 0
+      let n = 0
+      let climb = 0
+      list.forEach((p) => {
+        const s = Number(p.sec)
+        const g = Number(p.grade_pct)
+        if (!(s > 0) || !Number.isFinite(g)) return
+        const i = Math.max(-0.303, Math.min(0.303, g / 100))   // 曲线定义域
+        const cr = 155.4 * Math.pow(i, 5) - 30.4 * Math.pow(i, 4) - 43.3 * Math.pow(i, 3)
+          + 46.3 * Math.pow(i, 2) + 19.5 * i + 3.6
+        sec += s
+        eq += cr / 3.6
+        n += 1
+        climb += Math.max(0, Number(p.net_m) || 0)
+      })
+      if (!n || !(eq > 0) || !(sec > 0)) return { ok: false }
+      return {
+        ok: true,
+        n,
+        gapSec: sec / eq,          // 等效平地配速（秒/公里）
+        realSec: sec / n,          // 实际平均配速（秒/公里）
+        factor: eq / n,            // 平均折算系数：>1 说明地形比平路费
+        climb: Math.round(climb),
+        flatEquivKm: eq,
+      }
+    }
+
     // 每公里海拔剖面 → SVG 几何（纯函数，验收脚本直接调 window.__mifitPure）。
     // 输入是 /activity 的 gps.km_profile：[{km, sec, ele_start, ele_end, net_m, grade_pct}]
     // 输出：台阶式轮廓（每公里从 ele_start 走到 ele_end）、坡度色带、里程刻度。
@@ -704,9 +740,17 @@ function trainingModel(acts, opts) {
     }
   }
 
+  const inMonth = list.filter((a) => String(a.date).slice(0, 7) === today.slice(0, 7))
+  const inYear = list.filter((a) => String(a.date).slice(0, 4) === today.slice(0, 4))
+  const totals = {
+    month: { km: sum(inMonth, (a) => a.distance_km), n: inMonth.length },
+    year: { km: sum(inYear, (a) => a.distance_km), n: inYear.length },
+  }
+
   return {
     ok: list.length > 0,
     weeks,
+    totals,
     race,
     today,
     n: list.length,
@@ -1536,6 +1580,11 @@ function kmProfileModel(gps, opts) {
         head.push(flat
           ? '坡度平坦（每公里都在 ±1% 内）'
           : '最陡 +' + m.maxGrade.toFixed(1) + '% / 最陡下坡 ' + m.minGrade.toFixed(1) + '%')
+      }
+      const gap = gapModel(gps)
+      if (gap.ok && Math.abs(gap.factor - 1) >= 0.01) {
+        head.push('等效平地配速 ' + fmtPace(Math.round(gap.gapSec))
+          + '（实际 ' + fmtPace(Math.round(gap.realSec)) + '，地形折算 ×' + gap.factor.toFixed(3) + '）')
       }
       return h('div', { style: { marginTop: 8 } },
         h('div', { style: { color: C.dim, fontSize: 'var(--mf-fs-2)', marginBottom: 4, lineHeight: 1.6 } }, head.join(' · ')),
@@ -3008,7 +3057,9 @@ const [scrolled, setScrolled] = useState(0)      // 面板正文已滚动距离�
             }, f.text)),
           ) : null,
           h('div', { className: 'mf-card__foot' },
-            '近 4 周周均 ' + tr.avgKm.toFixed(1) + ' km' +
+            '本月 ' + tr.totals.month.km.toFixed(1) + ' km · ' + tr.totals.month.n + ' 次' +
+            ' · 本年 ' + tr.totals.year.km.toFixed(0) + ' km · ' + tr.totals.year.n + ' 次' +
+            ' · 近 4 周周均 ' + tr.avgKm.toFixed(1) + ' km' +
             (tr.streak > 0 ? ' · 连续训练 ' + tr.streak + ' 天' : '') +
             (tr.last ? ' · 上次 ' + tr.last.date.slice(5) + ' ' + Number(tr.last.distance_km || 0).toFixed(1) + ' km' +
               (tr.last.pace ? ' @' + tr.last.pace : '') : '')),
@@ -3322,6 +3373,7 @@ const [scrolled, setScrolled] = useState(0)      // 面板正文已滚动距离�
     try {
       if (typeof window !== 'undefined') {
         window.__mifitPure = {
+      gapModel,
           fmtKm, fmtDur, fmtPace, fmtHr, fmtSpm, fmtKcal,
           filterByRange, sortByDate, seriesToSamples, buildChart, typeLabel,
           dayHrToPoints, stageTimeline, shiftDate, clockLabel, parseClock, trackPath,
