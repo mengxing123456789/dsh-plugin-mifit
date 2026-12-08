@@ -66,6 +66,7 @@
 - **这一天**：1 分钟心率曲线（面积图）+ 睡眠分期色带（深睡/浅睡/REM/清醒，按真实钟点定位）+ 静息心率 + 当天课次。
 - **记录表**：日期 / 类型 / 距离 / 时长 / 配速 / 心率，行可展开看明细；按 30 天 / 90 天 / 全部筛选，另有 **类型筛选**（全部 / 跑步 / 健走 / 骑行 / 其它）；全部在本地过滤，不重复请求。
 - **导出记录表**：把当前筛选结果（日期 / 类型 / 距离 / 时长 / 配速 / 心率）导成 CSV，本地拼装、带 BOM、不上传。
+- **训练卡**：本周跑量 / 本周负荷 / 负荷比 ACWR / 强度分布四块瓷砖，加近 8 周跑量柱与比赛预测（Riegel 外推 5K / 10K / 半马）。全部本地计算，口径写在代码注释里。
 - **海拔剖面**：本机 GPS 平滑后的逐公里升降台阶图 + 坡度色带，鼠标悬停给数字。
 - **导出 CSV**：「这一天」里一键把 1 分钟心率与睡眠分期导出成一张表（`kind / time / value / unit / extra`），浏览器本地拼装，不经过任何服务器。
 - **复制摘要**：底部把当前状态拼成 Markdown（服务状态、云端与镜像条数、当天心率点数与睡眠段数），贴进笔记或聊天即可。
@@ -128,6 +129,7 @@
 | `test_profile.mjs` | 海拔剖面模型与渲染（真数据 + 真组件） | 19 条断言 |
 | `test_toast.mjs` | 胶囊/菜单/面板状态机：同步、401 续期、busy 文案、去重、粘贴登录、清除登录态 | 22 条断言 |
 | `test_export.mjs` | CSV 拼装（RFC 4180 转义、时不可解析的行、空数据）与导出/复制接线 | 19 条断言 |
+| `test_training.mjs` | 训练模型：周量 / 负荷 / ACWR / 强度分布 / 8 周柱 / 比赛预测 / 边界 | 16 条断言，固定夹具，不碰本机服务 |
 | `render_smoke.mjs` · `render_day.mjs` · `render_detail.mjs` | 把面板 / 这一天 / 明细渲染成独立 HTML，供肉眼比对 | 开发期用的视觉冒烟，不进发布包 |
 | `README.md` | 这一份：是什么、怎么装、怎么用、API、兼容性、排错 | — |
 | `LICENSE` | MIT | 可商用、可改，保留版权声明 |
@@ -293,7 +295,7 @@ node selfcheck.mjs http://127.0.0.1:56110
 
 # 浏览器半边的单元测试（依赖已列入 devDependencies，装一次即可）
 npm ci            # 只装 react/react-dom/jsdom，共 68 个包，约 6 秒
-npm test          # 60 条：22 胶囊/菜单/面板 + 19 海拔剖面 + 19 CSV 导出
+npm test          # 76 条：22 胶囊/菜单/面板 + 19 海拔剖面 + 19 CSV 导出 + 16 训练模型
 npm run check     # 只做语法检查
 ```
 
@@ -340,9 +342,26 @@ npm run check     # 只做语法检查
 
 - [x] 面板内导出 CSV（心率 + 睡眠，本地生成）
 - [ ] 面板内导出 GPX（逐秒 GPS）
-- [ ] 训练负荷曲线（周 TSS 堆叠）与 ACWR 提示
+- [x] 训练负荷曲线（周 TSS 堆叠）与 ACWR 提示 —— 1.5.0 落地为「训练」卡
 - [ ] 多设备来源标注（手环 / 手表 / 手机）
 - [ ] 本机镜像的跨平台 dump 适配层
+
+---
+
+## 参考与致谢
+
+训练卡的两个口径不是自创的，来自这些公开定义与同类项目：
+
+| 出处 | 借了什么 |
+| --- | --- |
+| [ACWR 原始定义](https://pubmed.ncbi.nlm.nih.gov/24844605/)（Gabbett 2016） | 急性（7 天）: 慢性（28 天日均）负荷比的 0.8–1.3 舒适区与 >1.5 风险阈值 |
+| [80/20 训练法](https://www.8020endurance.com/) | 低强度 / 高强度的时间配比，用小米五区间折算 |
+| [Riegel 公式](https://en.wikipedia.org/wiki/Peter_Riegel) | 比赛预测 `t₂ = t₁ × (d₂/d₁)^1.06` |
+| [mbarberis99/my-week-os](https://github.com/mbarberis99/my-week-os) | 周量 / 负荷 / readiness 的呈现顺序 |
+| [GuillermoMorfin/strava-dashboard](https://github.com/GuillermoMorfin/strava-dashboard) | 心率分区与 ACWR 的组合方式、比赛预测的位置 |
+| [Konano/mi-fitness-data-viz](https://github.com/Konano/mi-fitness-data-viz) | 小米数据字段到周度汇总的映射 |
+
+只借口径与呈现顺序，不引它们的代码；本项目的实现与 UI 均为独立编写。
 
 ---
 
