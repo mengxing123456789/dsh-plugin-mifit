@@ -49,7 +49,7 @@
 | `.mf-menu` | 胶囊展开的浮层：`__label` 分组名、`__item` 行、`__hint` 右侧说明、`__sep` 分隔线、`__x` 关闭 |
 | `.mf-panel` | 右侧抽屉：`__head`（`__ident` + `__mark` + `__title` + `__sub` + `__actions`）、`__body`（滚动区） |
 | `.mf-card` | **区块**，不是卡片：无边框无底色，仅用上方 1px 细线与 18px 间距分段 |
-| `.mf-kpis` / `.mf-kpi` | 读数网格：标签在左、数值右对齐、下方补充说明；不做大数字瓷砖 |
+| `.mf-kpis` / `.mf-kpi` | 指标网格：3 列（9 项正好三行），每格是 surface-2 底、9px 圆的瓷砖；标签 10.5px 在上、数值 17px/600 + 单位 10.5px 在下、补充说明 10px 截断 |
 | `.mf-kv` | 键值表（`is-list` 为单列） |
 | `.mf-table` | 记录表：表头吸顶、行悬停 `surface-2`、展开行左侧 1px 强调线 |
 | `.mf-btn` | 按钮：`is-primary`、`is-quiet`、`is-icon`、`is-sm`、`is-danger` |
@@ -87,6 +87,12 @@
 | 失败（`data-tone="err"`） | 6s | 同普通 |
 
 同类消息（`kind`）只保留一条：新的覆盖旧的并重置计时。
+
+### 类型尺度的坑（务必遵守）
+
+`.mifit-root button, .mifit-root input, .mifit-root select` **不能写 `font: inherit` 简写**——
+简写会把 `font-size` 一起重置成父级（宿主 16px），而且选择器权重 (0,1,1) 高于 `.mf-btn` (0,1,0)，
+整套令牌字号就全被盖掉，按钮和菜单会「胖一圈」。只能写 `font-family: inherit`。
 
 ### 空状态与错误
 
