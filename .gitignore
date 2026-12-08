@@ -9,7 +9,8 @@ config.local.json
 # 开发笔记（含个人数据样例，不公开）
 client.notes.md
 
-# 运行期数据与缓存
+# 运行期数据与缓存（服务把 athlete/ 当数据根，跑错目录时会在仓库里长出来）
+athlete/
 .data/
 .cache/
 *.tmp

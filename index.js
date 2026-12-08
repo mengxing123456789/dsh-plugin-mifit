@@ -405,7 +405,9 @@ async function runEnsure(options = {}) {
       // 故意用 ignore，不要改成 pipe：父进程（DSH）退出时管道读端关闭，
       // 子进程下一次写 stdout/stderr 会 EPIPE 直接退出——这是踩过的坑。
       stdio: 'ignore',
-      env: process.env,
+      // 服务端几个模块用 MIFIT_HOME 找 athlete/ 数据目录；cwd 已经是 HOME，这里显式再给一份，
+      // 别人把它挂到别的工作区时也不会写错地方。
+      env: Object.assign({}, process.env, { MIFIT_HOME: HOME, PYTHONIOENCODING: 'utf-8' }),
     })
     child.on('error', (err) => {
       spawnIssue = { kind: 'error', code: err && err.code, message: err && err.message }

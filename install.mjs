@@ -118,6 +118,11 @@ function writeConfig() {
   const cfg = {}
   const workspace = flags.workspace || ''
   cfg.home = workspace || REPO
+  // 目录必须真的存在：拼错/编码坏掉（中文路径被按 ANSI 读）会让服务把数据写到别处，
+  // 表现成「同步成功但表格空」或仓库里冒出一个 athlete/ 目录。
+  if (!fs.existsSync(cfg.home)) {
+    die2(`--workspace 指向的目录不存在：${cfg.home}\n换一个真实存在的目录，例如 --workspace "${process.cwd()}"`)
+  }
   if (workspace) cfg.workspace = workspace
   if (flags.python) cfg.python = flags.python
   if (flags.port) cfg.port = Number(flags.port)

@@ -40,6 +40,9 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from vhd_carve import DynamicVHD            # noqa: E402
 from ext4_read import Ext4                  # noqa: E402
 
+# 数据根目录：插件拉起时注入 MIFIT_HOME；单独跑时用当前目录。
+HOMEDIR = os.environ.get("MIFIT_HOME") or os.getcwd()
+
 SPORT = {
     22: "户外跑步", 23: "跑步机", 24: "健走", 25: "户外骑行",
     26: "室内骑行", 1: "跑步", 8: "游泳", 9: "徒步",
@@ -52,8 +55,8 @@ VHD_CANDIDATES = [
 APP_ROOT = "/data/com.mi.health"
 # OUT_DEFAULT 是「云端权威档」路径，mifit_mcp.py 会 import 它当 CSV_PATH，
 # 本机扫描绝不能写进去（否则本机的 2 条会把云端 237 条污染）。本机自己的落盘用 OUT_LOCAL。
-OUT_DEFAULT = r"<workspace>\athlete\日志\导出\activities.csv"
-OUT_LOCAL = r"<workspace>\athlete\日志\导出\local\activities_local.csv"
+OUT_DEFAULT = os.path.join(HOMEDIR, "athlete", "日志", "导出", "activities.csv")
+OUT_LOCAL = os.path.join(HOMEDIR, "athlete", "日志", "导出", "local", "activities_local.csv")
 
 COLS = ["date", "time", "type", "distance_km", "duration_s", "pace_s_per_km",
         "avg_hr", "max_hr", "cadence", "calories", "source"]
