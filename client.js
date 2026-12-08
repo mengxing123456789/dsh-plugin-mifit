@@ -1094,7 +1094,13 @@ function kmProfileModel(gps, opts) {
         from { opacity: 0; transform: translateY(calc(var(--mf-menu-y, 0px) + 6px)); }
         to   { opacity: 1; transform: translateY(var(--mf-menu-y, 0px)); }
       }
-      .mf-menu__head { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 2px 2px 2px 8px; }
+      /* 菜单头：和条目文字左对齐（菜单 5px 内边距 + 条目 8px = 13px），
+         原来 label 自己又加了 8px 左内边距，看起来就像「数据」被推到了里面 */
+      .mf-menu__head {
+        display: flex; align-items: center; justify-content: space-between; gap: 8px;
+        padding: 5px 4px 6px 8px; margin-bottom: 4px;
+        border-bottom: 1px solid var(--mf-border);
+      }
       .mf-menu__x {
         width: 22px; height: 22px; flex: none; display: grid; place-items: center;
         border: 0; border-radius: 6px; background: transparent; color: var(--mf-text-3);
@@ -1102,24 +1108,34 @@ function kmProfileModel(gps, opts) {
       }
       .mf-menu__x:hover { background: var(--mf-hover); color: var(--mf-text); }
       .mf-menu__label {
-        padding: 8px 8px 4px; font-size: 10px; letter-spacing: var(--mf-track);
-        text-transform: uppercase; color: var(--mf-text-3); font-weight: 500;
+        padding: 0; font-size: 11px; letter-spacing: .2px;
+        color: var(--mf-text-2); font-weight: 600;
+      }
+      .mf-menu__label em {
+        font-style: normal; font-weight: 400; color: var(--mf-text-3);
+        margin-left: 6px; font-size: 10.5px; letter-spacing: 0;
       }
       .mf-menu__item {
-        display: flex; align-items: center; gap: 8px; width: 100%; min-height: 28px;
+        display: flex; align-items: center; gap: 10px; width: 100%; min-height: 29px;
         padding: 5px 8px; border: 0; border-radius: 7px; background: transparent;
-        color: var(--mf-text); font-size: var(--mf-fs-3); text-align: left;
-        cursor: pointer; transition: background 90ms ease;
+        color: var(--mf-text); font-size: var(--mf-fs-3); font-weight: 400;
+        line-height: 1.35; text-align: left;
+        cursor: pointer; transition: background 90ms ease, color 90ms ease;
       }
       .mf-menu__item:hover:not(:disabled),
       .mf-menu__item[data-hover="1"]:not(:disabled) { background: var(--mf-hover); }
       .mf-menu__item:active:not(:disabled) { background: var(--mf-surface-3); }
+      .mf-menu__item:focus-visible { outline: 2px solid var(--mf-accent, #f5762a); outline-offset: -1px; }
       .mf-menu__item:disabled { opacity: .5; cursor: default; }
       .mf-menu__item[data-danger="1"] { color: var(--mf-err); }
+      .mf-menu__item[data-danger="1"]:hover:not(:disabled) {
+        background: color-mix(in srgb, var(--mf-err) 12%, transparent);
+      }
       .mf-menu__item-main { flex: 1 1 auto; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-      .mf-menu__item .mf-menu__hint { flex: 0 1 auto; min-width: 0; }
+      .mf-menu__item .mf-menu__hint { flex: 0 1 auto; min-width: 0; max-width: 46%; }
       .mf-menu__hint { color: var(--mf-text-3); font-size: var(--mf-fs-1); white-space: nowrap;
-        overflow: hidden; text-overflow: ellipsis; }
+        overflow: hidden; text-overflow: ellipsis; font-variant-numeric: tabular-nums;
+        line-height: 1.35; margin-left: auto; }
       .mf-menu__sep { height: 1px; background: var(--mf-border); margin: 5px 4px; }
 
       /* ── 面板外壳 ─────────────────────────────────────────────────────── */
@@ -2539,7 +2555,10 @@ const [scrolled, setScrolled] = useState(0)      // 面板正文已滚动距离�
         },
       },
         h('div', { className: 'mf-menu__head' },
-          h('div', { className: 'mf-menu__label', 'aria-hidden': 'true' }, '数据'),
+          h('div', { className: 'mf-menu__label', 'aria-hidden': 'true' }, '数据',
+            snap && snap.last_sync
+              ? h('em', null, '更新于 ' + new Date(snap.last_sync).toTimeString().slice(0, 5))
+              : null),
           h('button', {
             type: 'button', className: 'mf-menu__x', 'aria-label': '关闭菜单', title: '关闭（Esc）',
             onClick: () => setMenu(false),
@@ -2553,7 +2572,7 @@ const [scrolled, setScrolled] = useState(0)      // 面板正文已滚动距离�
           { busy: busy === 'cloudsync', title: '从 hlth.io.mi.com 增量拉取全部运动 + 睡眠 + 心率 + 步数，首次稍慢、之后通常 10 秒内，不扫码' }),
         item(2, open ? '收起面板' : '详情', open ? '已打开' : '打开', () => { if (open) closePanel(); else setOpen(true) },
           { title: '打开数据面板：会话状态、云端汇总、记录表、一致性校验' }),
-        h('div', { style: { height: 1, background: C.line, margin: '4px 6px' }, 'aria-hidden': 'true' }),
+        h('div', { className: 'mf-menu__sep', 'aria-hidden': 'true' }),
         cloud && cloud.logged_in
           ? item(3, '换账号 / 重新登录', '已登录 ' + cloud.user_id, () => { setOpen(true); setLoginOpen(true) },
               { title: '手机号 + 密码登录（换人指导时用），或清除本机登录态' })

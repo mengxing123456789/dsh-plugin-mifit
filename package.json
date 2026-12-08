@@ -1,7 +1,7 @@
 {
   "name": "dsh-plugin-mifit",
   "main": "index.js",
-  "version": "1.5.3",
+  "version": "1.5.4",
   "type": "module",
   "description": "小米运动健康（Mi Fitness）连接器：在 DeepSeek Harness 对话界面里看运动记录、逐秒心率、睡眠分期、GPS 轨迹与海拔剖面，一键同步云端并免扫码续期登录态",
   "keywords": [
