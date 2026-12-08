@@ -32,7 +32,7 @@ ok('许可证为 MIT', pkg?.license === 'MIT', String(pkg?.license))
 ok('声明了 main 入口且文件存在', !!pkg?.main && fs.existsSync(path.join(DIR, pkg.main)), String(pkg?.main))
 
 // 2. 关键文件
-for (const f of ['client.js', 'index.js', 'README.md', 'LICENSE', 'CHANGELOG.md', '.gitattributes', 'config.example.json']) {
+for (const f of ['client.js', 'index.js', 'update.mjs', 'README.md', 'LICENSE', 'CHANGELOG.md', '.gitattributes', 'config.example.json']) {
   ok(`存在 ${f}`, fs.existsSync(path.join(DIR, f)))
 }
 

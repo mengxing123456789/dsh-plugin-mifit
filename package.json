@@ -1,7 +1,7 @@
 {
   "name": "dsh-plugin-mifit",
   "main": "index.js",
-  "version": "1.5.5",
+  "version": "1.6.0",
   "type": "module",
   "description": "小米运动健康（Mi Fitness）连接器：在 DeepSeek Harness 对话界面里看运动记录、逐秒心率、睡眠分期、GPS 轨迹与海拔剖面，一键同步云端并免扫码续期登录态",
   "keywords": [
@@ -42,6 +42,7 @@
   },
   "files": [
     "index.js",
+    "update.mjs",
     "client.js",
     "selfcheck.mjs",
     "install.mjs",
@@ -66,8 +67,9 @@
     "test:toast": "node test_toast.mjs ./client.js",
     "test:export": "node test_export.mjs",
     "test:training": "node test_training.mjs ./client.js",
-    "test": "node test_packaging.mjs && node test_toast.mjs ./client.js && node test_profile.mjs ./client.js && node test_export.mjs ./client.js && node test_training.mjs ./client.js && node test_prefs.mjs ./client.js",
-    "test:prefs": "node test_prefs.mjs ./client.js"
+    "test": "node test_packaging.mjs && node test_toast.mjs ./client.js && node test_profile.mjs ./client.js && node test_export.mjs ./client.js && node test_training.mjs ./client.js && node test_prefs.mjs ./client.js && node test_update.mjs",
+    "test:prefs": "node test_prefs.mjs ./client.js",
+    "test:update": "node test_update.mjs"
   },
   "dsh": {
     "bundle": {

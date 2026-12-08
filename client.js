@@ -28,7 +28,14 @@ window.__ModuleLoader__.load({
     // ── 自动更新偏好（跟别的软件一样由用户自己选，默认只开「面板自动刷新」）──────
     // autoRefresh：面板打开时每 60s 静默重读本机状态与云端汇总（不触发云端同步）
     // autoCloud  ：面板打开时每 10 分钟自动跑一次云端增量同步（会写云端缓存）
-    const PREF_DEFAULT = { autoRefresh: true, autoCloud: false }
+    // pluginCheck：每 12 小时查一次 GitHub 最新 Release（只查不装）
+    // pluginAuto ：发现有新版时自动 git pull --ff-only 安装（仅 git 安装方式有效）
+    const PREF_DEFAULT = {
+      autoRefresh: true,
+      autoCloud: false,
+      pluginCheck: true,
+      pluginAuto: false,
+    }
     function loadPrefs() {
       try {
         const raw = JSON.parse(localStorage.getItem('mifit.prefs') || '{}')
@@ -37,6 +44,25 @@ window.__ModuleLoader__.load({
     }
     function savePrefs(p) {
       try { localStorage.setItem('mifit.prefs', JSON.stringify(p)) } catch (e) { /* 隐私模式下写不了 */ }
+    }
+
+    // ── 时间戳归一 ─────────────────────────────────────────────────────────
+    // 服务端的 last_sync 是 Unix 秒（1796697890），云接口里也可能出现毫秒或 ISO 串。
+    // 直接 new Date(秒) 会落到 1970 年（表现：抬头显示 03:04），所以统一过这里。
+    function toMs(value) {
+      if (value === null || value === undefined || value === '') return null
+      const n = typeof value === 'number'
+        ? value
+        : (/^\d+(\.\d+)?$/.test(String(value).trim()) ? Number(value) : NaN)
+      if (Number.isFinite(n) && n > 0) return n < 1e12 ? n * 1000 : n
+      const t = Date.parse(String(value))
+      return Number.isFinite(t) ? t : null
+    }
+    function fmtClock(value, fallback) {
+      const ms = toMs(value)
+      if (!ms) return fallback === undefined ? '' : fallback
+      const d = new Date(ms)
+      return String(d.getHours()).padStart(2, '0') + ':' + String(d.getMinutes()).padStart(2, '0')
     }
 
     // 菜单必须挂到 document.body：DSH 外壳的 composer 容器带 transform，
@@ -1803,6 +1829,8 @@ const [scrolled, setScrolled] = useState(0)      // 面板正文已滚动距离�
         savePrefs(next)
         return next
       })
+      // 插件本体更新：{ state: 'idle'|'checking'|'done'|'error', data, error }
+      const [upd, setUpd] = useState({ state: 'idle', data: null, error: null })
       // 菜单每次打开都从主菜单开始，避免上次停在二级页。
       useEffect(() => { if (!menu) setMenuPage('main') }, [menu])
       const [loginOpen, setLoginOpen] = useState(false)
@@ -1939,6 +1967,78 @@ const [scrolled, setScrolled] = useState(0)      // 面板正文已滚动距离�
         const t = setInterval(() => load({ quiet: true }), 60000)
         return () => clearInterval(t)
       }, [open, load, prefs.autoRefresh])
+
+      // ── 插件本体更新 ───────────────────────────────────────────────────
+      // 只查 GitHub 上的 latest Release；发现新版时按用户偏好决定「只提示」还是
+      // 「自动 git 快进安装」。查询失败不影响任何数据功能。
+      const checkUpdate = useCallback(async (force) => {
+        setUpd((u) => ({ state: 'checking', data: u.data, error: null }))
+        try {
+          const data = await get('/api/mifit/update' + (force ? '?force=1' : ''))
+          setUpd({
+            state: 'done',
+            data,
+            error: data && data.ok ? null : ((data && (data.message || data.error)) || 'check_failed'),
+          })
+          return data
+        } catch (e) {
+          const msg = String((e && e.message) || e)
+          setUpd({ state: 'error', data: null, error: msg })
+          return null
+        }
+      }, [])
+
+      const openExternal = (url) => {
+        let opened = false
+        try { opened = !!window.open(url, '_blank', 'noopener,noreferrer') } catch (e) { opened = false }
+        if (!opened) {
+          try { navigator.clipboard.writeText(url) } catch (e) { /* 剪贴板不可用 */ }
+        }
+        return opened
+      }
+
+      const installUpdate = useCallback(async () => {
+        try {
+          return await post('/api/mifit/update/apply')
+        } catch (e) {
+          return { ok: false, error: 'request_failed', detail: String((e && e.message) || e) }
+        }
+      }, [])
+
+      useEffect(() => {
+        if (!prefs.pluginCheck) return undefined
+        let alive = true
+        const tick = async () => {
+          const data = await checkUpdate(false)
+          if (!alive || !data || !data.ok || !data.updateAvailable) return
+          if (prefs.pluginAuto && data.strategy === 'git') {
+            const out = await installUpdate()
+            if (!alive) return
+            const from = (out && out.from) || data.current || '?'
+            const to = (out && out.to) || data.latest || '?'
+            setToast({
+              text: out && out.ok
+                ? (from === to ? '插件已是最新 v' + to : '插件已更新 v' + from + ' → v' + to + '，重载插件后生效')
+                : '自动更新失败：' + ((out && (out.detail || out.error)) || '未知原因'),
+              kind: out && out.ok ? 'ok' : 'err',
+              at: Date.now(),
+            })
+            return
+          }
+          let seen = ''
+          try { seen = localStorage.getItem('mifit.updSeen') || '' } catch (e) { seen = '' }
+          if (seen === data.latest) return
+          try { localStorage.setItem('mifit.updSeen', data.latest) } catch (e) { /* 隐私模式下写不了 */ }
+          setToast({
+            text: '插件有新版本 v' + data.latest + '（当前 v' + (data.current || '?') + '），菜单「插件更新」查看',
+            kind: 'info',
+            at: Date.now(),
+          })
+        }
+        tick()
+        const timer = setInterval(tick, 12 * 60 * 60 * 1000)
+        return () => { alive = false; clearInterval(timer) }
+      }, [prefs.pluginCheck, prefs.pluginAuto, checkUpdate, installUpdate])
 
       // 切回页面时补一次（30 秒节流），手机端休眠回来也能看到新数据。
       useEffect(() => {
@@ -2629,7 +2729,7 @@ const [scrolled, setScrolled] = useState(0)      // 面板正文已滚动距离�
             menuPage === 'auto'
               ? h('em', null, '只存在本机')
               : (snap && snap.last_sync
-                ? h('em', null, '同步于 ' + new Date(snap.last_sync).toTimeString().slice(0, 5))
+                ? h('em', null, '同步于 ' + fmtClock(snap.last_sync, '—'))
                 : null)),
           h('button', {
             type: 'button', className: 'mf-menu__x', 'aria-label': '关闭菜单', title: '关闭（Esc）',
@@ -2644,8 +2744,16 @@ const [scrolled, setScrolled] = useState(0)      // 面板正文已滚动距离�
             item(11, '自动同步云端', prefs.autoCloud ? '每 10 分钟 · 开' : '每 10 分钟 · 关',
               () => setPref('autoCloud', !prefs.autoCloud),
               { keepOpen: true, title: '面板打开时每 10 分钟自动跑一次云端增量同步（会写云端缓存）' }),
+            item(12, '自动检查插件更新',
+              prefs.pluginCheck ? '每 12 小时 · 开' : '只手动 · 关',
+              () => setPref('pluginCheck', !prefs.pluginCheck),
+              { keepOpen: true, title: '每 12 小时查一次 GitHub 最新 Release；只查询，不安装' }),
+            item(13, '自动安装插件更新',
+              prefs.pluginAuto ? 'git 快进 · 开' : '只提示 · 关',
+              () => setPref('pluginAuto', !prefs.pluginAuto),
+              { keepOpen: true, title: '开启后发现有新版会自动 git pull --ff-only 安装（仅 git 安装方式有效），装完需重载插件' }),
             h('div', { className: 'mf-menu__note' },
-              '关掉后只有点「同步」「云端全量」「刷新」才会更新。设置存在本机浏览器里，刷新页面保留。'),
+              '数据开关关掉后只有点「同步」「云端全量」「刷新」才会更新；插件更新关闭自动安装时只在菜单里提示。设置存在本机浏览器里，刷新页面保留。'),
           ]
           : [
             item(0, busy === 'sync' ? '同步中…' : '同步',
@@ -2673,10 +2781,45 @@ const [scrolled, setScrolled] = useState(0)      // 面板正文已滚动距离�
                 if (!v) setTab('cloud')
               },
               { title: '本机镜像只存 App 自己保存过的课次；不想看就隐藏，云端全量不受影响' }),
+            item(8, '插件更新',
+              upd.state === 'checking' && !upd.data
+                ? '检查中…'
+                : upd.data
+                  ? (upd.data.ok
+                    ? (upd.data.updateAvailable
+                      ? 'v' + upd.data.current + ' → v' + upd.data.latest
+                      : 'v' + (upd.data.current || '?') + ' · 已最新')
+                    : '检查失败')
+                  : '点此检查',
+              async () => {
+                const known = upd.data && upd.data.ok && !upd.data.updateAvailable ? upd.data : null
+                const d = known || await checkUpdate(true)
+                if (!d) {
+                  setToast({ text: '检查更新失败：' + ((upd && upd.error) || '网络不可用'), kind: 'err', at: Date.now() })
+                  return
+                }
+                if (!d.ok) {
+                  setToast({ text: '检查更新失败：' + (d.message || d.error || '网络不可用'), kind: 'err', at: Date.now() })
+                  return
+                }
+                if (d.updateAvailable && d.url) {
+                  const opened = openExternal(d.url)
+                  setToast({
+                    text: opened
+                      ? '新版本 v' + d.latest + '，已打开 Release 说明'
+                      : '新版本 v' + d.latest + '，链接已复制到剪贴板',
+                    kind: 'info',
+                    at: Date.now(),
+                  })
+                } else {
+                  setToast({ text: '已是最新版本 v' + (d.current || '?'), kind: 'ok', at: Date.now() })
+                }
+              },
+              { keepOpen: true, title: '查 GitHub 上的最新 Release；有新版会打开更新说明页' }),
             item(7, '自动更新',
               (prefs.autoRefresh ? '刷新开' : '刷新关') + ' · ' + (prefs.autoCloud ? '云端开' : '云端关'),
               () => setMenuPage('auto'),
-              { keepOpen: true, title: '由你决定要不要自动刷新、自动同步云端' }),
+              { keepOpen: true, title: '由你决定要不要自动刷新、自动同步云端、自动更新插件' }),
             cloud && cloud.logged_in
               ? item(6, busy === 'logout' ? '清除中…' : '清除登录态', '删除本机 token', doLogout,
                   { busy: busy === 'logout', danger: true, title: '删除本机保存的 passToken / serviceToken' })
@@ -3151,7 +3294,7 @@ const [scrolled, setScrolled] = useState(0)      // 面板正文已滚动距离�
         snap ? h('section', { className: 'mf-card' },
           h('div', { className: 'mf-card__head' },
             h('strong', { title: '云端 = hlth.io.mi.com 官方接口' }, '云端数据'),
-            h('span', { className: 'mf-card__meta' }, 'hlth.io.mi.com · ' + (snap.last_sync ? new Date(snap.last_sync * 1000).toLocaleTimeString() : '尚未同步')),
+            h('span', { className: 'mf-card__meta' }, 'hlth.io.mi.com · ' + (fmtClock(snap.last_sync, '尚未同步'))),
           ),
           h('div', { className: 'mf-kpis is-3' },
             statCell('运动', (snap.activities || 0) + ' 条', (snap.first_date || '—') + ' → ' + (snap.last_date || '—'), '时间段内全部运动条数'),

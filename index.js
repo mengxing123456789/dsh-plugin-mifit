@@ -22,6 +22,11 @@ import os from 'node:os'
 import path from 'node:path'
 import { spawn } from 'node:child_process'
 import { fileURLToPath } from 'node:url'
+import {
+  DEFAULT_REPO,
+  checkPluginUpdate,
+  applyGitUpdate,
+} from './update.mjs'
 
 const HOST = '127.0.0.1'
 
@@ -86,6 +91,17 @@ const SESSIONS = setting('sessions', 'MIFIT_SESSIONS', path.join(os.homedir(), '
 /** 端口：env MIFIT_PORT > config.local.json 的 port > 8788。 */
 const PORT = Number(setting('port', 'MIFIT_PORT', 8788))
 const BASE = 'http://' + HOST + ':' + PORT
+
+/** 插件安装目录（含 package.json / .git），用于「检查/安装插件更新」。 */
+const HERE = path.dirname(fileURLToPath(import.meta.url))
+/** 公开仓库：可用 config.local.json 的 repo 或 MIFIT_REPO 覆盖（私有镜像、fork 都能用）。 */
+const REPO = String(setting('repo', 'MIFIT_REPO', DEFAULT_REPO)).trim()
+/** 可选 GitHub Token（提高 API 配额）；不填时走无鉴权 + 302/raw 降级通道。 */
+const GH_TOKEN = String(setting('github_token', 'MIFIT_GITHUB_TOKEN', '')).trim()
+/** 更新检查缓存：30 分钟，避免每次开菜单都打 GitHub API。 */
+let updateCache = { at: 0, data: null }
+/** 一键更新的互斥：同时只允许一个 git pull。 */
+let updateInFlight = null
 
 /** mifit_mcp.py 在 /health 回包里的 server.name。 */
 const SERVER_NAME = 'mifit'
@@ -578,20 +594,25 @@ function originGate(req) {
 }
 
 export function createScopeHandler(log) {
-  return function scopeHandler(req, res) {
+  return async function scopeHandler(req, res) {
     const startedAt = Date.now()
     try {
       const url = new URL(req.url || '/', BASE)
-      if (url.pathname !== '/api/mifit/scope' && !url.pathname.startsWith('/api/mifit/scope/')) {
-        return sendJson(res, 404, { ok: false, error: 'not_found', path: url.pathname })
+      const p = url.pathname
+      const isScope = p === '/api/mifit/scope' || p.startsWith('/api/mifit/scope/')
+      const isCheck = p === '/api/mifit/update'
+      const isApply = p === '/api/mifit/update/apply'
+      if (!isScope && !isCheck && !isApply) {
+        return sendJson(res, 404, { ok: false, error: 'not_found', path: p })
       }
-      if (req.method !== 'GET') {
-        res.setHeader('allow', 'GET')
+      const allow = isApply ? 'POST' : 'GET'
+      if (req.method !== allow) {
+        res.setHeader('allow', allow)
         return sendJson(res, 405, {
           ok: false,
           error: 'method_not_allowed',
           method: req.method || null,
-          allow: 'GET',
+          allow,
         })
       }
       const gate = originGate(req)
@@ -604,6 +625,41 @@ export function createScopeHandler(log) {
           detail: '只允许本机 GUI（127.0.0.1 / localhost / ::1）调用',
           service: serviceView(),
         })
+      }
+
+      // —— 插件本体更新：查最新版本 ——
+      if (isCheck) {
+        const force = url.searchParams.get('force') === '1'
+        const data = await checkPluginUpdate({
+          repo: REPO,
+          current: pluginVersion() || '',
+          cache: updateCache,
+          force,
+          token: GH_TOKEN,
+        })
+        updateCache = { at: Date.now(), data }
+        return sendJson(res, 200, {
+          ...data,
+          repo: REPO,
+          strategy: fs.existsSync(path.join(HERE, '.git')) ? 'git' : 'manual',
+          tookMs: Date.now() - startedAt,
+        })
+      }
+
+      // —— 插件本体更新：git 快进安装 ——
+      if (isApply) {
+        if (updateInFlight) {
+          return sendJson(res, 200, { ok: false, error: 'busy', detail: '已经在更新中，请稍候' })
+        }
+        updateInFlight = applyGitUpdate({ dir: HERE })
+        let out
+        try {
+          out = await updateInFlight
+        } finally {
+          updateInFlight = null
+        }
+        updateCache = { at: 0, data: null }
+        return sendJson(res, 200, { ...out, current: pluginVersion() || out.to || '', tookMs: Date.now() - startedAt })
       }
 
       const sid = (url.searchParams.get('session') || '').trim().slice(0, 200)

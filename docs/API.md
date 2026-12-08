@@ -54,10 +54,35 @@
 | --- | --- | --- |
 | 403 | `cross_origin` | `Origin` / `Referer` 不是本机（`127.0.0.1` / `localhost` / `::1`） |
 | 404 | `not_found` | 路径不匹配 |
-| 405 | `method_not_allowed` | 非 GET（响应带 `allow: GET`） |
+| 405 | `method_not_allowed` | 方法不允许（响应带 `allow`） |
 | 200 | `internal` | 内部异常；为了不让前端只看到 500，降级成 200 + 结构化错误 |
 
 ---
+
+### `GET /api/mifit/update?force=1`
+
+检查插件本体是否有新版本。30 分钟缓存，`force=1` 强制刷新。
+
+| 字段 | 说明 |
+| --- | --- |
+| `current` | 本机 package.json 的版本 |
+| `latest` / `tag` | 最新 Release 的版本与 tag |
+| `updateAvailable` | `latest > current` 时为 true |
+| `url` | Release 页面地址（无网络时为 null） |
+| `notes` | Release 说明前 1400 字符（走 API 通道时才有） |
+| `strategy` | `git`（目录有 .git，可一键更新）/ `manual` |
+| `checked_at` / `cached` | 检查时间与是否命中缓存 |
+| `error` | `timeout` / `unavailable` 等；失败时其余字段仍返回 |
+
+三条通道按顺序降级：GitHub API → `/releases/latest` 的 302 Location → raw `main/package.json`。
+所以即使 API 被限流（未登录共享 IP 常见 403）也能拿到版本号，只是没有更新说明。
+
+### `POST /api/mifit/update/apply`
+
+一键更新：只在插件目录是 git 克隆时执行 `git pull --ff-only`（有本地改动会失败并回报，不覆盖任何文件）。
+
+返回 `{ ok, from, to, changed, log }`；失败时 `{ ok: false, error: "not_git" | "git_failed" | "busy", detail }`。
+装完需要重载插件（GUI「插件」页关→开，或重启 DSH）才生效。
 
 ## 本机服务
 

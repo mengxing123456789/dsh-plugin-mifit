@@ -4,7 +4,9 @@ import { readFileSync } from 'node:fs'
 import { createRequire } from 'node:module'
 
 const clientPath = process.argv[2] || new URL('./client.js', import.meta.url).pathname.replace(/^\/([A-Za-z]:)/, '$1')
-const depRoot = process.env.MIFIT_TEST_DEPS || new URL('.', import.meta.url).href
+const depRoot = process.env.MIFIT_TEST_DEPS
+  ? process.env.MIFIT_TEST_DEPS.replace(/[\\/]+$/, '') + '/'
+  : new URL('.', import.meta.url).href
 const require = createRequire(depRoot)
 const { JSDOM } = require('jsdom')
 

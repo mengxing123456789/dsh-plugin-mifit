@@ -5,7 +5,9 @@ import { readFileSync } from 'node:fs'
 import { createRequire } from 'node:module'
 
 const clientPath = process.argv[2] || './client.js'
-const depRoot = process.env.MIFIT_TEST_DEPS || new URL('.', import.meta.url).href
+const depRoot = process.env.MIFIT_TEST_DEPS
+  ? process.env.MIFIT_TEST_DEPS.replace(/[\\/]+$/, '') + '/'
+  : new URL('.', import.meta.url).href
 const require = createRequire(depRoot)
 const { JSDOM } = require('jsdom')
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms))
@@ -43,6 +45,9 @@ const fetchStub = async (input, init) => {
   if (url.includes('/cloud/check')) return mk({ ok: true, pairs: [] })
   if (url.includes('/activities')) return mk({ ok: true, items: [], activities: [] })
   if (url.includes('/health')) return mk({ ok: true, service: 'test' })
+  if (url.includes('/api/mifit/update')) {
+    return mk({ ok: true, current: '1.6.0', latest: '1.6.0', updateAvailable: false, url: '', strategy: 'git', checked_at: '2026-12-08T09:00:00.000Z' })
+  }
   return realFetch(url, init)
 }
 w.fetch = fetchStub
@@ -93,6 +98,9 @@ check('主菜单有「自动更新」', !!byText('#mifit-menu button', '自动�
 check('默认：刷新开 · 云端关', menuText().includes('刷新开 · 云端关'))
 check('没写过偏好时不落盘', w.localStorage.getItem('mifit.prefs') === null, String(w.localStorage.getItem('mifit.prefs')))
 
+check('主菜单有「插件更新」', !!byText('#mifit-menu button', '插件更新'))
+check('插件更新显示已最新', menuText().includes('已最新'), menuText().slice(0, 90))
+
 // 2) 点进二级页：菜单不关，出现两个开关
 byText('#mifit-menu button', '自动更新').click()
 await sleep(120)
@@ -101,6 +109,10 @@ const page = menuText()
 check('二级页标题', page.includes('自动更新') && page.includes('只存在本机'))
 check('有「面板自动刷新」', page.includes('面板自动刷新'))
 check('有「自动同步云端」', page.includes('自动同步云端'))
+check('有「自动检查插件更新」', page.includes('自动检查插件更新'))
+check('有「自动安装插件更新」', page.includes('自动安装插件更新'))
+check('查更新默认开', page.includes('每 12 小时 · 开'))
+check('自动安装默认关', page.includes('只提示 · 关'))
 check('刷新默认开', page.includes('每 60 秒 · 开'))
 check('云端默认关', page.includes('每 10 分钟 · 关'))
 check('有返回按钮', !!q('#mifit-menu .mf-menu__back'))
