@@ -143,6 +143,31 @@ await sleep(150)
 check('重开菜单回到主菜单', !!menuEl() && menuText().includes('云端全量') && !menuText().includes('只存在本机'))
 check('偏好仍然保留', prefs() && prefs().autoRefresh === false && prefs().autoCloud === true, JSON.stringify(prefs()))
 
+// 6) 滚动不再把菜单打飞（1.6.2 的「一点就消失」）
+//    a. 菜单内部滚动（二级页内容长）不能关
+//    b. 页面别处滚动，过了 250ms 保护期才关
+byText('#mifit-menu button', '自动更新').click()
+await sleep(320)
+check('进二级页（滚动用例起点）', !!menuEl() && menuText().includes('只存在本机'))
+menuEl().scrollTop = 40
+menuEl().dispatchEvent(new w.Event('scroll', { bubbles: false }))
+await sleep(60)
+check('菜单内部滚动不关闭', !!menuEl())
+w.document.dispatchEvent(new w.Event('scroll', { bubbles: true }))
+await sleep(60)
+check('页面其它地方滚动才关闭', !menuEl())
+
+// 7) 刚展开的 250ms 保护期：宿主重排甩出的 scroll 不该吃掉菜单
+chipEl().click()
+await sleep(40)
+w.document.dispatchEvent(new w.Event('scroll', { bubbles: true }))
+await sleep(40)
+check('刚展开 250ms 内忽略 scroll', !!menuEl())
+await sleep(280)
+w.document.dispatchEvent(new w.Event('scroll', { bubbles: true }))
+await sleep(60)
+check('过了保护期 scroll 仍然能关', !menuEl())
+
 const failed = results.filter((r) => !r[1])
 console.log(`\n${failed.length ? 'SOME FAILED' : 'ALL PASS (' + results.length + ')'}`)
 process.exit(failed.length ? 1 : 0)

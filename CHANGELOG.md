@@ -2,6 +2,19 @@
 
 遵循 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/) 与[语义化版本](https://semver.org/lang/zh-CN/)。
 
+## [1.6.3] - 2026-12-08
+
+### Fixed —「一点就消失」和「插件更新还是查不到」
+
+- **路由前缀写窄了（真正的根因）**：`/api/mifit/scope` 只匹配以它开头的请求，`/api/mifit/update` 根本没进到插件，被网关 catch-all 回 401。现在挂到 `/api/mifit`，`scope`、`update`、`update/apply` 都在同一前缀下；`test_routes.mjs` 直接调 handler 验这三条路径 + 未知路径回 404。
+- **菜单被 scroll 打飞**：收起逻辑原本 capture 监听所有 `scroll`，菜单内部滚动、宿主重排甩出的 scroll 都能把二级页关掉。现在只认「菜单/胶囊以外」的 scroll，并给刚展开的 250ms 加保护期；点条目、拨开关、页面内部滚动都不会再关掉菜单。
+- 菜单最大高度 420 → 484px（`min(70vh, 484px)`），「自动更新」页不用再挤在一条缝里。
+
+### Added
+
+- `test_routes.mjs`（10 条）：路由前缀覆盖 + handler 三条路径的状态码。
+- `test_prefs.mjs` 增加 5 条滚动回归（菜单内滚不关、页面外滚才关、250ms 保护期）。
+
 ## [1.6.2] - 2026-12-08
 
 ### Fixed —「检查更新失败」的两个真实来源

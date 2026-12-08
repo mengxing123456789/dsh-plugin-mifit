@@ -1120,7 +1120,7 @@ function kmProfileModel(gps, opts) {
 
       /* ── 菜单 ─────────────────────────────────────────────────────────── */
       .mf-menu {
-        position: fixed; width: 272px; max-width: calc(100vw - 16px); max-height: min(62vh, 420px);
+        position: fixed; width: 272px; max-width: calc(100vw - 16px); max-height: min(70vh, 484px);
         overflow-y: auto; overflow-x: hidden;
         padding: 5px; z-index: 2147483000;
         background: var(--mf-surface); color: var(--mf-text);
@@ -1863,6 +1863,9 @@ const [scrolled, setScrolled] = useState(0)      // 面板正文已滚动距离�
 
       const chipRef = useRef(null)
       const menuBoxRef = useRef(null)
+      // 刚展开的 250ms 里忽略 scroll/resize 收起：浏览器把焦点元素滚进视口、
+      // 宿主重排都会甩出 scroll 事件，菜单「点一下就没了」多半是它干的。
+      const menuOpenedAt = useRef(0)
       const panelBodyRef = useRef(null)
       const detailSeq = useRef(0)
       const toastRef = useRef(null)
@@ -2244,7 +2247,17 @@ const [scrolled, setScrolled] = useState(0)      // 面板正文已滚动距离�
           const first = box.querySelector('[role="menuitem"]:not([disabled])')
           if (first) first.focus()
         }
-        const onScroll = () => setMenu(false)
+        // 只在「页面滚动把胶囊带偏」时收起。菜单自己内部滚动（二级页内容长）不算，
+        // 以前用 capture 监听所有 scroll，点一下、聚焦一下都能把菜单关掉。
+        const onScroll = (e) => {
+          if (Date.now() - menuOpenedAt.current < 250) return
+          const t = e && e.target
+          if (t && t.nodeType === 1) {
+            if (menuBoxRef.current && menuBoxRef.current.contains(t)) return
+            if (chipRef.current && chipRef.current.contains(t)) return
+          }
+          setMenu(false)
+        }
         window.addEventListener('resize', onScroll)
         window.addEventListener('scroll', onScroll, true)
         return () => {
@@ -2537,8 +2550,9 @@ const [scrolled, setScrolled] = useState(0)      // 面板正文已滚动距离�
         const vw = window.innerWidth || 1024
         const left = Math.round(Math.min(Math.max(M, r.left + r.width / 2 - W / 2), Math.max(M, vw - W - M)))
         // 默认向上展开（底边钉在胶囊上方 8px）；上方放不下就翻到胶囊下面。
-        const below = r.top - M < 372
+        const below = r.top - M < 484
         setPos({ left, top: below ? Math.round(r.bottom + M) : Math.max(M, Math.round(r.top - M)), below })
+        menuOpenedAt.current = Date.now()
         setMenu(true)
         setHover(-1)
       }

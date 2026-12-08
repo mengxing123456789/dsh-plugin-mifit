@@ -713,15 +713,18 @@ export function apply(ctx) {
   }
 
   // 只有这个工作区该看到胶囊：把判定结果作为一个小接口给浏览器半边。
+  // 挂在 /api/mifit 这一层而不是 /api/mifit/scope：
+  // 前缀路由只会收到「以该前缀开头」的请求，/api/mifit/update 以前根本没到过这里，
+  // 直接被网关的 catch-all 接走回 401，界面就显示成「检查更新失败」。
   if (ctx && typeof ctx.inject === 'function') {
     ctx.inject(['webServer'], (scoped) => {
       const server = scoped.webServer
       const handler = createScopeHandler(log)
       scoped.effect(
-        () => server.register({ kind: 'prefix', path: '/api/mifit/scope', handler }),
+        () => server.register({ kind: 'prefix', path: '/api/mifit', handler }),
         'mifit: scope route',
       )
-      logInfo(log, '[mifit] scope API mounted at /api/mifit/scope')
+      logInfo(log, '[mifit] API mounted at /api/mifit (scope / update / update/apply)')
     })
   }
 }
