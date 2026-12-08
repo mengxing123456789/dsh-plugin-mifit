@@ -1,4 +1,4 @@
-﻿# 更新日志
+# 更新日志
 
 遵循 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/) 与[语义化版本](https://semver.org/lang/zh-CN/)。
 
@@ -8,7 +8,13 @@
 
 - 新增 `.gitattributes`（`* text=auto eol=lf`，`.ps1/.bat/.cmd` 保持 CRLF），固定仓库内的换行符。
 - 起因：Windows 上 `core.autocrlf=true` 时 `git archive` 会把 `client.js` 转成 CRLF 再打包，Release 附件的 `client.js` 是 187,492 B，而仓库里的 blob 是 184,008 B —— 内容等价但字节不同，下游做校验/镜像会对不上。1.5.3 起导出包与 tag 逐字节一致，已复核。
-- 无功能改动，测试仍为 97 条全过。
+- `package.json` / `CHANGELOG.md` 去掉 UTF-8 BOM：带 BOM 时 CI 的 `JSON.parse` 会直接抛错（v1.5.3 的前两次发布就是这么挂的），`scripts/mifit_autorecord.ps1` 例外保留 BOM（Windows PowerShell 5.1 需要它才能正确读中文）。
+- `package.json` 补 `main: index.js`，npm 包与直连下载都能找到入口。
+
+### Added — 打包守卫
+
+- 新增 `test_packaging.mjs`（28 条）：JSON 可解析、关键文件齐全、无 BOM、`.gitattributes` 的 LF/CRLF 策略、`npm test` 覆盖自身。
+- 全套测试 97 → **125 条**全过。
 ## [1.5.2] - 2026-12-08
 
 ### Added — 效率因子 EF（训练卡）
