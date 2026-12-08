@@ -62,6 +62,8 @@
 | `.mf-banner` | 结果条：色点 + 文本 + 关闭，贴在面板头部下方 |
 | `.mf-toast` | 浮动提示：`__row`、`__text`、`__dot`、`__close`、`__age`；`data-tone / data-pinned / data-busy` 控制形态 |
 | `.mf-bar` | 同步进度条（2px） |
+| `.mf-weeks` / `.mf-weeks__col` / `.mf-weeks__bar` | 近 8 周跑量柱：8 列等宽、柱宽封顶 16px、柱高按窗口最大值归一（JS 算 px，不用百分比——百分比会被 flex 压平）；本周 `.is-now` 用强调色，悬停出 `title` |
+| `.mf-kpis.is-4` | 四列瓷砖（训练卡用）；`max-width: 560px` 时回落两列 |
 | `.mf-empty` / `.mf-errbox` | 空态（虚线框）/ 行内错误（红 7% 底） |
 
 ## 3. 交互规则
