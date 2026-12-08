@@ -50,6 +50,9 @@
 | `.mf-panel` | 右侧抽屉：`__head`（`__ident` + `__mark` + `__title` + `__sub` + `__actions`）、`__body`（滚动区） |
 | `.mf-card` | **区块**，不是卡片：无边框无底色，仅用上方 1px 细线与 18px 间距分段 |
 | `.mf-kpis` / `.mf-kpi` | 指标网格：3 列（9 项正好三行），每格是 surface-2 底、9px 圆的瓷砖；标签 10.5px 在上、数值 17px/600 + 单位 10.5px 在下、补充说明 10px 截断 |
+| `.mf-tiles` / `.mf-tile` | 迷你瓷砖：`auto-fill minmax(88px,1fr)` 网格，每格 surface 底 + 1px 边，标签 10.5px、数值 600、底部 3px 进度条 |
+| `.mf-day-act` | 「这一天」当天课次行：时间用 tabular-nums 且压暗，行间细线（首行不加线） |
+| `.mf-th-sort` | 表头排序按钮：inline-flex + nowrap，图标不换行；表头列宽用 `th:nth-child(n)` 百分比 |
 | `.mf-kv` | 键值表（`is-list` 为单列） |
 | `.mf-table` | 记录表：表头吸顶、行悬停 `surface-2`、展开行左侧 1px 强调线 |
 | `.mf-btn` | 按钮：`is-primary`、`is-quiet`、`is-icon`、`is-sm`、`is-danger` |

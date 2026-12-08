@@ -772,6 +772,7 @@ window.__ModuleLoader__.load({
         --mf-err: #ff8080;
         --mf-hover: rgba(255, 255, 255, .05);
         --mf-shade: rgba(255, 255, 255, .022);
+      --mf-area: rgba(255, 255, 255, .10);
         --mf-shadow: 0 18px 44px -14px rgba(0, 0, 0, .72), 0 2px 6px rgba(0, 0, 0, .38);
         --mf-shadow-sm: 0 10px 26px -10px rgba(0, 0, 0, .62), 0 1px 3px rgba(0, 0, 0, .3);
         --mf-c-green: #22c55e;
@@ -810,6 +811,7 @@ window.__ModuleLoader__.load({
         --mf-err: #c02b2b;
         --mf-hover: rgba(17, 24, 39, .04);
         --mf-shade: rgba(17, 24, 39, .018);
+      --mf-area: rgba(17, 24, 39, .07);
         --mf-shadow: 0 18px 44px -16px rgba(15, 23, 42, .26), 0 2px 6px rgba(15, 23, 42, .08);
         --mf-shadow-sm: 0 10px 26px -12px rgba(15, 23, 42, .22), 0 1px 3px rgba(15, 23, 42, .07);
         --mf-c-green: #15803d;
@@ -1097,12 +1099,20 @@ window.__ModuleLoader__.load({
       .mf-table { width: 100%; border-collapse: separate; border-spacing: 0; font-size: var(--mf-fs-2); table-layout: fixed; }
       .mf-table thead th {
         position: sticky; top: 0; z-index: 1;
-        padding: 7px 9px; font-weight: 500; font-size: 10px; letter-spacing: var(--mf-track);
+        padding: 7px 8px; font-weight: 500; font-size: 10px; letter-spacing: var(--mf-track);
         color: var(--mf-text-3); text-align: left; background: var(--mf-surface-2);
         border-bottom: 1px solid var(--mf-border); white-space: nowrap;
       }
       .mf-table thead th.mf-num { text-align: right; }
-      .mf-table td { padding: 7px 9px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+      .mf-table thead th:nth-child(n+3) { text-align: right; }
+      .mf-table thead th:first-child { text-align: left; }
+      .mf-table th:nth-child(1) { width: 20%; }
+      .mf-table th:nth-child(2) { width: 14%; }
+      .mf-table th:nth-child(3) { width: 15%; }
+      .mf-table th:nth-child(4) { width: 12%; }
+      .mf-table th:nth-child(5) { width: 16%; }
+      .mf-table th:nth-child(6) { width: 23%; }
+      .mf-table td { padding: 7px 8px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
       .mf-table td.mf-num { text-align: right; }
       .mf-table tbody tr { cursor: pointer; }
       .mf-table tbody tr.mf-row:hover td { background: var(--mf-surface-2); }
@@ -1112,9 +1122,30 @@ window.__ModuleLoader__.load({
       .mf-table tbody tr + tr td { border-top: 1px solid var(--mf-border); }
       .mf-caret { color: var(--mf-text-3); margin-right: 5px; display: inline-flex; vertical-align: -1px; transition: transform 140ms ease; }
       .mf-row[aria-expanded="true"] .mf-caret { transform: rotate(90deg); color: var(--mf-text-2); }
-      .mf-detail td { padding: 12px; background: var(--mf-surface-2); }
+      .mf-detail td { padding: 12px; background: var(--mf-surface-2); white-space: normal; }
       .mf-detail__head { display: flex; align-items: baseline; gap: 8px; flex-wrap: wrap; margin-bottom: 8px; }
       .mf-detail__title { font-weight: 600; font-size: var(--mf-fs-3); }
+      .mf-detail__meta { color: var(--mf-text-2); font-size: var(--mf-fs-2); }
+      .mf-detail__source { color: var(--mf-text-2); font-size: var(--mf-fs-2); margin-left: auto; }
+      .mf-detail__kv { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 4px 14px; margin-bottom: 10px; }
+      .mf-detail__kv > div { display: flex; justify-content: space-between; gap: 8px; padding-bottom: 3px; border-bottom: 1px solid var(--mf-border); }
+      .mf-detail__k { color: var(--mf-text-2); }
+      .mf-detail__v { font-variant-numeric: tabular-nums; text-align: right; }
+      .mf-detail__zone { margin-bottom: 8px; }
+      .mf-detail__note { color: var(--mf-text-2); font-size: var(--mf-fs-2); margin-bottom: 4px; }
+      .mf-detail__csv { color: var(--mf-text-2); font-size: var(--mf-fs-1); margin-top: 4px; word-break: break-all; }
+      .mf-zone { display: flex; height: 8px; border-radius: 999px; overflow: hidden; margin-bottom: 4px; }
+      .mf-zone__legend { display: flex; gap: 10px; flex-wrap: wrap; font-size: var(--mf-fs-2); color: var(--mf-text-2); }
+      .mf-zone__dot { display: inline-block; width: 7px; height: 7px; border-radius: 2px; margin-right: 4px; }
+      .mf-day-act { display: flex; gap: 10px; flex-wrap: wrap; align-items: baseline; padding: 3px 0; font-size: var(--mf-fs-3); }
+      .mf-day-act.is-sep { border-top: 1px solid var(--mf-border); }
+      .mf-day-act__time { color: var(--mf-text-2); font-variant-numeric: tabular-nums; }
+      .mf-tiles { display: grid; grid-template-columns: repeat(auto-fill, minmax(88px, 1fr)); gap: 6px; }
+      .mf-tile { background: var(--mf-surface); border: 1px solid var(--mf-border); border-radius: var(--mf-r-sm); padding: 5px 6px; }
+      .mf-tile__label { color: var(--mf-text-2); font-size: var(--mf-fs-1); }
+      .mf-tile__value { font-variant-numeric: tabular-nums; font-weight: 600; }
+      .mf-tile__bar { height: 3px; border-radius: 2px; opacity: .75; margin-top: 3px; }
+      .mf-th-sort { display: inline-flex; align-items: center; gap: 3px; background: transparent; border: none; padding: 0; color: inherit; cursor: pointer; font-family: inherit; font-size: inherit; letter-spacing: inherit; white-space: nowrap; }
 
       /* ── 输入 ─────────────────────────────────────────────────────────── */
       .mf-input {
@@ -1362,7 +1393,7 @@ window.__ModuleLoader__.load({
           'aria-label': '海拔剖面，' + m.n + ' 公里段，海拔 ' + Math.round(m.lo) + ' 到 ' + Math.round(m.hi) + ' 米',
           style: { display: 'block', width: '100%' },
         },
-          h('path', { d: m.area, fill: 'rgba(255,255,255,0.10)', stroke: 'none' }),
+          h('path', { d: m.area, fill: 'var(--mf-area)', stroke: 'none' }),
           h('path', { d: m.line, fill: 'none', stroke: C.accentLine, strokeWidth: 1.3, strokeLinejoin: 'round' })
         ),
         h('svg', {
@@ -2294,21 +2325,21 @@ const [scrolled, setScrolled] = useState(0)      // 面板正文已滚动距离�
         let splitsBlock = null
         if (splitInfo) {
           splitsBlock = h('div', { style: { marginTop: 8 } },
-            h('div', { style: { color: C.dim, fontSize: 'var(--mf-fs-2)', marginBottom: 5, lineHeight: 1.6 } },
+            h('div', { className: 'mf-detail__note', style: { marginBottom: 5, lineHeight: 1.6 } },
               '每公里分段 · ' + splitInfo.n + ' 段'
               + (splitInfo.fast && splitInfo.slow && splitInfo.fast.pace_s !== splitInfo.slow.pace_s
                 ? '（最快 ' + fmtPace(splitInfo.fast.pace_s) + '/km，最慢 ' + fmtPace(splitInfo.slow.pace_s) + '/km）' : '')
               + '。配速来自 1 Hz GPS 轨迹；分段心率来自云端 1 分钟序列（每公里 5–7 个点）。'),
-            h('div', { style: { display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(86px, 1fr))', gap: 4 } },
+            h('div', { className: 'mf-tiles' },
               splitInfo.cards.map((c, i) => h('div', {
                 key: i,
                 title: c.title,
-                style: { background: 'rgba(255,255,255,0.04)', borderRadius: 4, padding: '4px 5px' },
+                className: 'mf-tile',
               },
-                h('div', { style: { color: C.dim, fontSize: 'var(--mf-fs-1)' } }, c.label),
-                h('div', { style: { fontVariantNumeric: 'tabular-nums', fontWeight: 600 } }, c.pace),
-                h('div', { style: { color: C.dim, fontSize: 'var(--mf-fs-1)' } }, c.hr),
-                h('div', { style: { height: 3, borderRadius: 2, background: C.accentLine, opacity: 0.75, width: c.width + '%', marginTop: 3 } }))))
+                h('div', { className: 'mf-tile__label' }, c.label),
+                h('div', { className: 'mf-tile__value' }, c.pace),
+                h('div', { className: 'mf-tile__label' }, c.hr),
+                h('div', { className: 'mf-tile__bar', style: { background: C.accentLine, width: c.width + '%' } }))))
           )
         }
         // 没有 GPS 的课次（距离 0 的 HIIT、或 App 侧没生成轨迹的户外跑）：
@@ -2323,24 +2354,22 @@ const [scrolled, setScrolled] = useState(0)      // 面板正文已滚动距离�
           const tMax = Math.max.apply(null, tsRows.map((r) => r.hr || 0))
           const tMin = Math.min.apply(null, tsRows.map((r) => r.hr || 0))
           timeSplitBlock = h('div', { style: { marginTop: 8 } },
-            h('div', { style: { color: C.dim, fontSize: 'var(--mf-fs-2)', marginBottom: 5, lineHeight: 1.6 } },
+            h('div', { className: 'mf-detail__note', style: { marginBottom: 5, lineHeight: 1.6 } },
               '时间分段 · ' + tsRows.length + ' 段（每段约 5 分钟）'
               + (tMax > tMin ? '（最高 ' + tMax + ' / 最低 ' + tMin + ' bpm）' : '')
               + '。这次没有 GPS 轨迹，按时间切段；心率来自云端 1 分钟序列。'),
-            h('div', { style: { display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(86px, 1fr))', gap: 4 } },
+            h('div', { className: 'mf-tiles' },
               tsRows.map((r, i) => h('div', {
                 key: i,
                 title: '第 ' + r.idx + ' 段 ' + r.from + '–' + r.to + '：均心 ' + r.hr + ' bpm（' + r.hr_min + '–' + r.hr_max + '），' + r.n + ' 个 1 分钟点',
-                style: { background: 'rgba(255,255,255,0.04)', borderRadius: 4, padding: '4px 5px' },
+                className: 'mf-tile',
               },
-                h('div', { style: { color: C.dim, fontSize: 'var(--mf-fs-1)' } }, r.from + '–' + r.to),
-                h('div', { style: { fontVariantNumeric: 'tabular-nums', fontWeight: 600 } }, r.hr + ' bpm'),
-                h('div', { style: { color: C.dim, fontSize: 'var(--mf-fs-1)' } }, r.hr_min + '–' + r.hr_max),
+                h('div', { className: 'mf-tile__label' }, r.from + '–' + r.to),
+                h('div', { className: 'mf-tile__value' }, r.hr + ' bpm'),
+                h('div', { className: 'mf-tile__label' }, r.hr_min + '–' + r.hr_max),
                 h('div', {
-                  style: {
-                    height: 3, borderRadius: 2, background: C.err, opacity: 0.75, marginTop: 3,
-                    width: (tMax > tMin ? 16 + ((r.hr - tMin) / (tMax - tMin)) * 84 : 50) + '%',
-                  },
+                  className: 'mf-tile__bar',
+                  style: { background: C.err, width: (tMax > tMin ? 16 + ((r.hr - tMin) / (tMax - tMin)) * 84 : 50) + '%' },
                 }))))
           )
         }
@@ -2398,42 +2427,38 @@ const [scrolled, setScrolled] = useState(0)      // 面板正文已滚动距离�
                 minLabel: '最快 ' + paceShort(paceChart.min) + '/km',
                 aria: '配速曲线，最快 ' + paceShort(paceChart.min) + '/km，最慢 ' + paceShort(paceChart.max) + '/km',
               })) : null,
-            d.csv ? h('div', { style: { color: C.dim, fontSize: 'var(--mf-fs-1)', marginTop: 4, wordBreak: 'break-all' }, title: '原始逐秒 CSV 已缓存到本机，可直接用表格软件打开' },
+            d.csv ? h('div', { className: 'mf-detail__csv', title: '原始逐秒 CSV 已缓存到本机，可直接用表格软件打开' },
               '逐秒 CSV：' + d.csv) : null)
         }
-        return h('tr', { key: 'detail-' + d.key },
+        return h('tr', { key: 'detail-' + d.key, className: 'mf-detail' },
           h('td', {
             colSpan: 6,
-            style: {
-              padding: '8px 10px 10px', background: 'rgba(255,255,255,0.035)',
-              borderTop: '1px solid ' + C.line, whiteSpace: 'normal',
-            },
           },
-            h('div', { style: { display: 'flex', alignItems: 'baseline', gap: 8, marginBottom: 6, flexWrap: 'wrap' } },
-              h('span', { style: { fontWeight: 600, color: C.fg } },
+            h('div', { className: 'mf-detail__head' },
+              h('span', { className: 'mf-detail__title' },
                 (row.date || '—') + (row.time ? ' ' + row.time : '')),
-              h('span', { style: { color: C.dim } }, typeLabel(row.type)),
-              h('span', { style: { color: C.dim, fontSize: 'var(--mf-fs-2)', marginLeft: 'auto' } },
+              h('span', { className: 'mf-detail__meta' }, typeLabel(row.type)),
+              h('span', { className: 'mf-detail__source' },
                 kind === 'local' ? '本机逐秒'
                   : (hasLocalSeries(row) ? '云端聚合 + 本机逐秒'
                     : (d.splits && d.splits.length ? '云端聚合 + 每公里分段'
                       : (hr1.length ? '云端聚合 + 1 分钟心率' : '云端聚合')))),
             ),
-            h('div', { style: { display: 'grid', gridTemplateColumns: 'repeat(3, minmax(0, 1fr))', gap: '5px 12px', marginBottom: 8 } },
-              fields.map((f, i) => h('div', { key: i, style: { display: 'flex', justifyContent: 'space-between', gap: 8, borderBottom: '1px solid ' + C.line, paddingBottom: 3 } },
-                h('span', { style: { color: C.dim } }, f[0]),
-                h('span', { style: { fontVariantNumeric: 'tabular-nums', textAlign: 'right' } }, f[1])))),
-            zTotal > 0 ? h('div', { style: { marginBottom: 8 } },
-              h('div', { style: { color: C.dim, fontSize: 'var(--mf-fs-2)', marginBottom: 3 }, title: '小米手环按储备心率划分的五区时长（设备口径，和本机逐秒统计可能有 ±1 分钟差）' },
+            h('div', { className: 'mf-detail__kv' },
+              fields.map((f, i) => h('div', { key: i },
+                h('span', { className: 'mf-detail__k' }, f[0]),
+                h('span', { className: 'mf-detail__v' }, f[1])))),
+            zTotal > 0 ? h('div', { className: 'mf-detail__zone' },
+              h('div', { className: 'mf-detail__note', title: '小米手环按储备心率划分的五区时长（设备口径，和本机逐秒统计可能有 ±1 分钟差）' },
                 '心率区间 · 共 ' + Math.round(zTotal / 60) + ' 分钟'),
-              h('div', { style: { display: 'flex', height: 8, borderRadius: 999, overflow: 'hidden', marginBottom: 4 } },
+              h('div', { className: 'mf-zone' },
                 zItems.filter((x) => x[1]).map((x, i) => h('span', {
                   key: i, title: x[0] + ' ' + Math.round(x[1] / 60) + ' 分钟',
                   style: { width: (100 * x[1] / zTotal) + '%', background: x[2] },
                 }))),
-              h('div', { style: { display: 'flex', gap: 10, flexWrap: 'wrap', fontSize: 'var(--mf-fs-2)' } },
-                zItems.filter((x) => x[1]).map((x, i) => h('span', { key: i, style: { color: C.dim } },
-                  h('span', { style: { display: 'inline-block', width: 7, height: 7, borderRadius: 2, background: x[2], marginRight: 4 } }),
+              h('div', { className: 'mf-zone__legend' },
+                zItems.filter((x) => x[1]).map((x, i) => h('span', { key: i },
+                  h('span', { className: 'mf-zone__dot', style: { background: x[2] } }),
                   x[0] + ' ' + Math.round(100 * x[1] / zTotal) + '%')))) : null,
             profileBlock,
             splitsBlock,
@@ -2450,21 +2475,20 @@ const [scrolled, setScrolled] = useState(0)      // 面板正文已滚动距离�
             className: 'mf-table',
             'aria-label': kind === 'cloud' ? '云端运动记录' : '本机镜像运动记录',
           },
-            h('colgroup', null, [96, 78, 86, 70, 84, 118].map((w, i) => h('col', { key: i, style: { width: w } }))),
             h('thead', null, h('tr', { className: 'mf-head' },
-              h('th', { style: { padding: '3px 5px', fontWeight: 500, textAlign: 'left' }, 'aria-sort': sortDir === 'desc' ? 'descending' : 'ascending', title: '开始日期；点按切换排序（默认倒序）' },
+              h('th', { 'aria-sort': sortDir === 'desc' ? 'descending' : 'ascending', title: '开始日期；点按切换排序（默认倒序）' },
                 h('button', {
                   type: 'button',
                   onClick: () => setSortDir((d) => (d === 'desc' ? 'asc' : 'desc')),
                   title: '按日期排序：当前' + (sortDir === 'desc' ? '倒序' : '正序') + '，点按切换',
                   'aria-label': '按日期排序，当前' + (sortDir === 'desc' ? '倒序' : '正序'),
-                  style: { background: 'transparent', border: 'none', padding: 0, color: 'inherit', cursor: 'pointer', font: 'inherit' },
+                  className: 'mf-th-sort',
                 }, '日期 ', ico(sortDir === 'desc' ? 'sortDesc' : 'sortAsc', 11))),
-              h('th', { style: { padding: '3px 5px', fontWeight: 500 }, title: '运动类型（户外跑步 / 跑步机 / 骑行 …）' }, '类型'),
-              h('th', { style: { padding: '3px 5px', fontWeight: 500, textAlign: 'right' }, title: '距离（公里，保留两位小数）' }, '距离'),
-              h('th', { style: { padding: '3px 5px', fontWeight: 500, textAlign: 'right' }, title: '总时长，分:秒' }, '时长'),
-              h('th', { style: { padding: '3px 5px', fontWeight: 500, textAlign: 'right' }, title: '平均配速（分钟/公里）' }, '配速'),
-              h('th', { style: { padding: '3px 5px', fontWeight: 500, textAlign: 'right' }, title: '平均/最大心率（bpm）' }, '心率'),
+              h('th', { title: '运动类型（户外跑步 / 跑步机 / 骑行 …）' }, '类型'),
+              h('th', { title: '距离（公里，保留两位小数）' }, '距离'),
+              h('th', { title: '总时长，分:秒' }, '时长'),
+              h('th', { title: '平均配速（分钟/公里）' }, '配速'),
+              h('th', { title: '平均/最大心率（bpm）' }, '心率'),
             )),
             h('tbody', null, list.map((r, i) => {
               const key = kind + ':' + (r.date || '') + ' ' + (r.time || '') + '#' + i
@@ -2483,7 +2507,6 @@ const [scrolled, setScrolled] = useState(0)      // 面板正文已滚动距离�
                       openDetail(key, r, kind)
                     }
                   },
-                  style: { borderTop: '1px solid ' + C.line },
                 },
                   cell(h('span', null,
                     h('span', { className: 'mf-caret' }, ico('chevronRight', 11)),
@@ -2544,7 +2567,7 @@ const [scrolled, setScrolled] = useState(0)      // 面板正文已滚动距离�
             h('div', { className: 'mf-panel__title' },
               h('div', { className: 'mf-panel__name' },
                 h('strong', null, '小米运动健康'),
-                h('span', { className: 'mf-panel__ver', title: '插件版本（页面若没刷新，这里还是旧版本号）' }, 'v1.3.8'),
+                h('span', { className: 'mf-panel__ver', title: '插件版本（来自 package.json，服务端每次请求实时读取）' }, scope && scope.version ? 'v' + scope.version : null),
               ),
               h('span', { className: 'mf-panel__sub' },
                 (online ? '本机镜像已连接' : '本机镜像未连接')
@@ -2831,8 +2854,8 @@ const [scrolled, setScrolled] = useState(0)      // 面板正文已滚动距离�
               ),
 
               acts.length ? h('div', null,
-                acts.map((a, i) => h('div', { key: i, style: { display: 'flex', gap: 10, flexWrap: 'wrap', fontSize: 'var(--mf-fs-3)', padding: '3px 0', borderTop: '1px solid ' + C.line } },
-                  h('span', { style: { color: C.dim } }, a.time || ''),
+                acts.map((a, i) => h('div', { key: i, className: 'mf-day-act' + (i ? ' is-sep' : '') },
+                  h('span', { className: 'mf-day-act__time' }, a.time || ''),
                   h('span', null, typeLabel(a.type)),
                   h('span', { style: { fontVariantNumeric: 'tabular-nums' } }, fmtKm(a.distance_km)),
                   h('span', { style: { fontVariantNumeric: 'tabular-nums' } }, fmtDur(a.duration_s)),

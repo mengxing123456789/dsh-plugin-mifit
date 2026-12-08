@@ -48,6 +48,17 @@ function readLocalConfig() {
   }
 }
 const LOCAL = readLocalConfig()
+
+/** 版本号实时从 package.json 读，避免升级后徽标还停在旧版本。 */
+function pluginVersion() {
+  try {
+    const pkg = JSON.parse(fs.readFileSync(new URL('./package.json', import.meta.url), 'utf8'))
+    return typeof pkg.version === 'string' ? pkg.version : null
+  } catch {
+    return null
+  }
+}
+
 const setting = (key, envKey, fallback) => {
   const fromEnv = process.env[envKey]
   if (fromEnv !== undefined && fromEnv !== '') return fromEnv
@@ -507,6 +518,7 @@ export function scopeView(sessionId = '') {
     : baseHint + '；本机服务未启动（' + (svc.detail || svc.reason || svc.state) + '）'
   return {
     ok: true,
+    version: pluginVersion(),
     home: HOME,
     workspace: scoped ? WORKSPACE : null,
     scope: scoped ? 'workspace' : 'global',

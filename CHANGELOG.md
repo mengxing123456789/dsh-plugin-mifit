@@ -2,6 +2,24 @@
 
 遵循 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/) 与[语义化版本](https://semver.org/lang/zh-CN/)。
 
+## [1.4.2] — 2026-12-08
+
+### 修复
+- **版本徽标写死在代码里**：面板头一直显示 `v1.3.8`，跟 `package.json` 完全脱钩。改为 `scopeView()` 每次请求实时读 `package.json` 返回 `version`，客户端渲染 `v${scope.version}`；服务端没这个字段时干脆不显示，不再出现「假装是最新」的假版本号。
+- **详情区长文本被裁**：`.mf-table td` 的 `nowrap` 会继承进展开区，坡度说明、分段说明都被截在面板边上。`.mf-detail td` 补回 `white-space: normal`。
+- **表格横向溢出、心率列被截**：`colgroup` 写死像素宽（合计 532px）加上单元格内边距后超过面板内宽，最后一列被裁掉。改用 `table-layout: fixed` + `th:nth-child(n)` 百分比列宽（20/14/15/12/16/23），六列完整落在面板内，不再出现横向滚动。
+- **表头「日期 ↓」折行**：排序按钮改成 `inline-flex + nowrap`，图标和文字同行。
+- **详情展开区与面板同色**：详情单元格背景就是 `surface-2`，里面的每公里/时间分段瓷砖也用 `surface-2`，等于隐形。瓷砖改为 `surface` 底 + 1px 描边，暗色是下凹的井、亮色是白砖。
+- 曲线填充改用新令牌 `--mf-area`（暗色 10% 白、亮色 7% 黑），此前写死 `rgba(255,255,255,.10)`，亮色主题下曲线下面是灰块。
+- 「这一天」当天课次行去掉每行都画的上边线（首行会多一条），时间改等宽数字。
+
+### 变更
+- 详情区全面令牌化：新增 `.mf-detail__kv / __k / __v / __note / __csv`、`.mf-zone / __legend / __dot`、`.mf-tiles / .mf-tile` 等类，删掉详情区 20 余处内联样式（含写死的 `rgba(255,255,255,0.04)`）。
+- 表格单元格内边距 9px → 8px，与卡片内边距对齐。
+
+### 测试
+- `test_toast` 22 / `test_profile` 19 / `test_export` 19 全过；`impeccable detect` → `[]`；真 GUI 截图核对了展开详情、每公里瓷砖与表格六列。
+
 ## [1.4.1] — 2026-12-08
 
 ### 修复（这次是根因，不是调样式）
