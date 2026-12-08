@@ -49,6 +49,10 @@ const fetchStub = async (input, init) => {
     const ws = process.env.MIFIT_WORKSPACE || 'C:\\demo\\mifit-workspace'
     return mk({ ok: true, sameWorkspace: true, workspacePath: ws, home: ws, sessionActive: true, heuristicActive: true, session: 'test' })
   }
+  // 更新检查与本用例无关：给个固定「宿主没有这个接口」，免得走真实网络。
+  if (url.includes('/api/mifit/update')) return mk({ ok: false, error: '没有这个接口: /api/mifit/update' }, 404)
+  if (url.startsWith('https://api.github.com/')) return mk({ message: 'stubbed' }, 403)
+  if (url.startsWith('https://raw.githubusercontent.com/')) return mk({ version: '0.0.0' })
   if (url.includes('/cloud/refresh')) {
     refreshCalls += 1
     if (mode === 'hardfail') return mk({ ok: false, message: 'passToken 也过期了，需要重新登录' })

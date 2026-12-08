@@ -49,10 +49,13 @@ const fetchStub = async (input, init) => {
   if (url.includes('/health')) return mk({ ok: true, service: 'test' })
   if (url.endsWith('/api/mifit/update/apply') || url.includes('/api/mifit/update/apply')) {
     applyCalls += 1
+    if (mode === 'gateHost') return mk({ ok: false, error: 'unauthorized' }, 401)
     if (mode === 'oldHost') return mk({ error: '没有这个接口: /api/mifit/update/apply' }, 404)
     return mk({ ok: true, from: '1.6.0', to: '1.6.1', changed: 3 })
   }
   if (url.includes('/api/mifit/update')) {
+    // 网关要会话：宿主明明有路由，但代码外面那层把请求挡了（线上 401 就是这种）
+    if (mode === 'gateHost') return mk({ ok: false, error: 'unauthorized' }, 401)
     if (mode === 'oldHost') return mk({ error: '没有这个接口: /api/mifit/update' }, 404)
     return mk({
       ok: true, current: '1.6.0', latest: '1.6.1', tag: 'v1.6.1', updateAvailable: true,
@@ -62,7 +65,7 @@ const fetchStub = async (input, init) => {
     })
   }
   if (url.startsWith('https://api.github.com/repos/')) {
-    if (mode === 'oldHost') {
+    if (mode !== 'newHost') {
       return mk({
         tag_name: 'v1.6.1',
         html_url: 'https://github.com/mengxing123456789/dsh-plugin-mifit/releases/tag/v1.6.1',
@@ -163,6 +166,14 @@ w.open = () => null
 rowByLabel('打开发布页').click()
 await sleep(200)
 check('弹窗被拦时复制链接', copied.includes('/releases/tag/v1.6.1') || toastText().includes('复制'), copied || toastText().slice(0, 40))
+
+// 4) 网关 401：宿主有路由但请求被挡，也要降级直连而不是报错
+mode = 'gateHost'
+rowByLabel('检查更新').click()
+await sleep(500)
+const page3 = menuText()
+check('网关 401 时降级直连并给出结果', toastText().includes('v1.6.1') || page3.includes('v1.6.0 → v1.6.1'), toastText().slice(0, 60))
+check('网关 401 时安装仍置灰', rowByLabel('安装更新') && rowByLabel('安装更新').getAttribute('data-disabled') === '1', String(rowByLabel('安装更新') && rowByLabel('安装更新').getAttribute('data-disabled')))
 
 const fails = results.filter(([, ok]) => !ok)
 console.log(fails.length ? `SOME FAILED (${fails.length}/${results.length})` : `ALL PASS (${results.length})`)

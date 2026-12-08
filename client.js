@@ -1195,6 +1195,9 @@ function kmProfileModel(gps, opts) {
         font-size: 11px; line-height: 1.55; color: var(--mf-text-2);
       }
       .mf-menu__meta:empty { display: none; }
+      .mf-menu__notes {
+        color: var(--mf-text-3); white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+      }
       .mf-menu__warn { color: var(--mf-warn); }
       .mf-menu__item[data-disabled="1"] { opacity: .55; }
       .mf-menu__item[data-disabled="1"] .mf-menu__hint { opacity: .85; }
@@ -2026,30 +2029,39 @@ const [scrolled, setScrolled] = useState(0)      // 面板正文已滚动距离�
         return { ok: false, current, repo, error: 'unavailable' }
       }, [scope])
 
+      // 宿主这条路走不通的几种表现：旧宿主没有该接口（404 / 自定义 404 文案）、
+      // 网关要求会话（401/403）、方法不对（405）。都改走浏览器直连，不让功能整块废掉。
+      const hostUnusable = (msg) => /没有这个接口|not_found|HTTP (401|403|404|405)|unauthorized|forbidden/i.test(String(msg || ''))
+
+      // 更新说明只取第一条有内容的行，够用户判断「要不要现在更」。
+      const notesPeek = (s) => {
+        const line = String(s || '').split(/\r?\n/)
+          .map((x) => x.replace(/^[#*\->\s]+/, '').trim())
+          .find((x) => x.length > 1) || ''
+        return line.length > 48 ? line.slice(0, 48) + '…' : line
+      }
+
       const checkUpdate = useCallback(async (force) => {
         setUpd((u) => ({ state: 'checking', data: u.data, error: null, hostOutdated: u.hostOutdated }))
+        const viaDirect = async (why) => {
+          const direct = await checkUpdateDirect()
+          setUpd({ state: 'done', data: direct, hostOutdated: true, error: direct.ok ? null : why })
+          return direct
+        }
         try {
           const data = await get('/api/mifit/update' + (force ? '?force=1' : ''))
-          setUpd({
-            state: 'done',
-            data,
-            hostOutdated: false,
-            error: data && data.ok ? null : ((data && (data.message || data.error)) || 'check_failed'),
-          })
+          // 宿主回了 200 但内容是失败体（例如网关拦下的 JSON）：一样降级直连。
+          if (!(data && data.ok)) {
+            const why = (data && (data.message || data.error)) || 'check_failed'
+            if (hostUnusable(why)) return await viaDirect('unavailable')
+            setUpd({ state: 'done', data, hostOutdated: false, error: why })
+            return data
+          }
+          setUpd({ state: 'done', data, hostOutdated: false, error: null })
           return data
         } catch (e) {
           const msg = String((e && e.message) || e)
-          // 「没有这个接口」= 插件宿主还是旧版；此时浏览器直连 GitHub，功能不至于整块废掉。
-          if (/没有这个接口|not_found|HTTP 404/i.test(msg)) {
-            const direct = await checkUpdateDirect()
-            setUpd({
-              state: 'done',
-              data: direct,
-              hostOutdated: true,
-              error: direct.ok ? null : 'unavailable',
-            })
-            return direct
-          }
+          if (hostUnusable(msg)) return await viaDirect('unavailable')
           setUpd({ state: 'error', data: null, error: msg, hostOutdated: false })
           return null
         }
@@ -2069,8 +2081,8 @@ const [scrolled, setScrolled] = useState(0)      // 面板正文已滚动距离�
           return await post('/api/mifit/update/apply')
         } catch (e) {
           const msg = String((e && e.message) || e)
-          if (/没有这个接口|not_found|HTTP 404/i.test(msg)) {
-            return { ok: false, error: 'host_outdated', detail: '插件宿主还是旧版：重载插件（GUI 插件页关→开）后才能一键安装' }
+          if (hostUnusable(msg)) {
+            return { ok: false, error: 'host_outdated', detail: '一键安装要宿主新代码：重载插件（GUI 插件页关→开）后可用' }
           }
           return { ok: false, error: 'request_failed', detail: msg }
         }
@@ -2080,6 +2092,11 @@ const [scrolled, setScrolled] = useState(0)      // 面板正文已滚动距离�
         if (!prefs.pluginCheck) return undefined
         let alive = true
         const tick = async () => {
+          // 每 30 分钟最多查一次：刷新页面不该每次都打一遍 GitHub（宿主侧同样有 30 分钟缓存）。
+          let lastAt = 0
+          try { lastAt = Number(localStorage.getItem('mifit.updAt') || 0) || 0 } catch (e) { lastAt = 0 }
+          if (Date.now() - lastAt < 30 * 60 * 1000) return
+          try { localStorage.setItem('mifit.updAt', String(Date.now())) } catch (e) { /* 隐私模式 */ }
           const data = await checkUpdate(false)
           if (!alive || !data || !data.ok || !data.updateAvailable) return
           if (prefs.pluginAuto && data.strategy === 'git') {
@@ -2898,6 +2915,13 @@ const [scrolled, setScrolled] = useState(0)      // 面板正文已滚动距离�
                 ? ' · ' + ({ api: 'API', redirect: 'Release 跳转', raw: 'raw 清单' }[upd.data.source] || '浏览器直连')
                 : '')
               + (upd.data && upd.data.cached ? ' · 缓存' : '')),
+            updOk && upd.data.notes
+              ? h('div', {
+                key: 'meta-notes',
+                className: 'mf-menu__meta mf-menu__notes',
+                title: String(upd.data.notes).slice(0, 600),
+              }, '更新说明：' + notesPeek(upd.data.notes))
+              : null,
             upd.hostOutdated
               ? h('div', { key: 'meta2', className: 'mf-menu__meta' },
                 h('span', { className: 'mf-menu__warn' }, '宿主还是旧版：一键安装要重载插件（GUI 插件页关→开）后可用；查询已自动改走浏览器直连。'))
