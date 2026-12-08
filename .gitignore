@@ -32,3 +32,6 @@ desktop.ini
 __pycache__/
 *.pyc
 .venv/
+
+# 本地设计工具草稿
+.taste-skill/
