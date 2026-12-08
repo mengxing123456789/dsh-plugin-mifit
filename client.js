@@ -892,20 +892,19 @@ window.__ModuleLoader__.load({
 
       /* ── 菜单 ─────────────────────────────────────────────────────────── */
       .mf-menu {
-        position: fixed; width: 272px; max-height: min(62vh, 420px); overflow-y: auto;
+        position: fixed; width: 272px; max-width: calc(100vw - 16px); max-height: min(62vh, 420px);
+        overflow-y: auto; overflow-x: hidden;
         padding: 5px; z-index: 2147483000;
         background: var(--mf-surface); color: var(--mf-text);
         border: 1px solid var(--mf-border-strong); border-radius: var(--mf-r-lg);
         box-shadow: var(--mf-shadow);
-        transform-origin: var(--mf-menu-origin, bottom center);
-        will-change: opacity, transform;
         animation: mf-pop 180ms cubic-bezier(.16, 1, .3, 1);
       }
       /* 关键：动画不能把锚点位移（上方展开时的 translateY(-100%)）冲掉，
          否则前 180ms 会先跳到错误位置再弹回来，看起来就是「僵硬/跳一下」 */
       @keyframes mf-pop {
-        from { opacity: 0; transform: translateY(calc(var(--mf-menu-y, 0px) + 6px)) scale(.985); }
-        to   { opacity: 1; transform: translateY(var(--mf-menu-y, 0px)) scale(1); }
+        from { opacity: 0; transform: translateY(calc(var(--mf-menu-y, 0px) + 6px)); }
+        to   { opacity: 1; transform: translateY(var(--mf-menu-y, 0px)); }
       }
       .mf-menu__head { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 2px 2px 2px 8px; }
       .mf-menu__x {
@@ -930,8 +929,9 @@ window.__ModuleLoader__.load({
       .mf-menu__item:disabled { opacity: .5; cursor: default; }
       .mf-menu__item[data-danger="1"] { color: var(--mf-err); }
       .mf-menu__item-main { flex: 1 1 auto; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-      .mf-menu__item .mf-menu__hint { flex: none; }
-      .mf-menu__hint { color: var(--mf-text-3); font-size: var(--mf-fs-1); white-space: nowrap; }
+      .mf-menu__item .mf-menu__hint { flex: 0 1 auto; min-width: 0; }
+      .mf-menu__hint { color: var(--mf-text-3); font-size: var(--mf-fs-1); white-space: nowrap;
+        overflow: hidden; text-overflow: ellipsis; }
       .mf-menu__sep { height: 1px; background: var(--mf-border); margin: 5px 4px; }
 
       /* ── 面板外壳 ─────────────────────────────────────────────────────── */
@@ -955,7 +955,7 @@ window.__ModuleLoader__.load({
         animation: mf-panel-in 220ms cubic-bezier(.16, 1, .3, 1);
       }
       @keyframes mf-panel-in {
-        from { opacity: 0; transform: translateX(14px) scale(.997); }
+        from { opacity: 0; transform: translateX(14px); }
         to { opacity: 1; transform: none; }
       }
       @media (max-width: 520px) {
@@ -1235,7 +1235,7 @@ window.__ModuleLoader__.load({
       }
       .mf-toast[data-pinned="1"] { border-color: var(--mf-border-strong); box-shadow: var(--mf-shadow); }
       @keyframes mf-toast-in {
-        from { opacity: 0; transform: translateY(8px) scale(.99); }
+        from { opacity: 0; transform: translateY(8px); }
         to { opacity: 1; transform: none; }
       }
       .mf-toast__row { display: flex; align-items: flex-start; gap: 8px; }
@@ -1960,10 +1960,10 @@ const [scrolled, setScrolled] = useState(0)      // 面板正文已滚动距离�
         const el = chipRef.current
         if (!el) return
         const r = el.getBoundingClientRect()
-        const W = 260
+        const W = 272
         const M = 8
         const vw = window.innerWidth || 1024
-        const left = Math.min(Math.max(M, r.left + r.width / 2 - W / 2), Math.max(M, vw - W - M))
+        const left = Math.round(Math.min(Math.max(M, r.left + r.width / 2 - W / 2), Math.max(M, vw - W - M)))
         // 默认向上展开（底边钉在胶囊上方 8px）；上方放不下就翻到胶囊下面。
         const below = r.top - M < 372
         setPos({ left, top: below ? Math.round(r.bottom + M) : Math.max(M, Math.round(r.top - M)), below })

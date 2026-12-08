@@ -2,6 +2,17 @@
 
 遵循 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/) 与[语义化版本](https://semver.org/lang/zh-CN/)。
 
+## [1.4.3] - 2026-12-08
+
+### Fixed — 文字发虚、菜单右侧被裁
+
+- 弹出层 keyframes 里带 `scale(.985)` 又常驻 `will-change: opacity, transform`：Chrome 按起始缩放把整个菜单先光栅化一次，再放大回 1 —— 文字因此发虚、细笔画出现锯齿（截图里的「毛边」）。三处弹出动画（菜单 / 面板 / 提示条）去掉缩放，只保留位移与淡入，并移除 `will-change`。
+- `.mf-menu` 补 `overflow-x: hidden` 与 `max-width: calc(100vw - 16px)`；`.mf-menu__hint` 改为可收缩 + 省略号。原先最长的一行（已登录账号）把整行撑破盒子，值被右边缘切掉，看起来像「字少了一半」。
+- 菜单定位 `left` 取整：非整数坐标让文字落在半像素上，横向细笔画发灰。
+
+### Changed
+
+- 菜单宽度常量与 CSS 宽度对齐（260 → 272），避免测量与实际不一致导致贴边。
 ## [1.4.2] — 2026-12-08
 
 ### 修复
