@@ -588,7 +588,151 @@ window.__ModuleLoader__.load({
     // 每公里海拔剖面 → SVG 几何（纯函数，验收脚本直接调 window.__mifitPure）。
     // 输入是 /activity 的 gps.km_profile：[{km, sec, ele_start, ele_end, net_m, grade_pct}]
     // 输出：台阶式轮廓（每公里从 ele_start 走到 ele_end）、坡度色带、里程刻度。
-    function kmProfileModel(gps, opts) {
+    // ---- 训练模型：周量 / 负荷比 ACWR / 强度分布 ----
+// 口径参考（2026-12 调研的三个同类项目）：
+//   mbarberis99/my-week-os（Garmin 数据算 ACWR 与 readiness）
+//   GuillermoMorfin/strava-dashboard（心率区、80/20、ACWR）
+//   Konano/mi-fitness-data-viz（小米导出 → 年度/周度汇总）
+// 这里不自己造负荷分：小米每条运动自带 train_load（0–100+，按心率区间与时长加权），
+// 直接拿它做「7 天总量 / 28 天日均」，与 ACWR 的原始定义（acute : chronic）同构。
+const ZONE_ORDER = ['warmup', 'fatburn', 'aerobic', 'anaerobic', 'extreme']
+
+function dayIndex(dateStr, today) {
+  const a = Date.parse(String(dateStr) + 'T00:00:00Z')
+  const b = Date.parse(String(today) + 'T00:00:00Z')
+  if (!isFinite(a) || !isFinite(b)) return null
+  return Math.round((b - a) / 86400000)
+}
+
+function trainingModel(acts, opts) {
+  const o = opts || {}
+  const now = o.today ? new Date(o.today) : new Date()
+  const today = o.today || new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate())).toISOString().slice(0, 10)
+  const target = Array.isArray(o.target) && o.target.length === 2 ? o.target : [30, 40]
+  const list = (Array.isArray(acts) ? acts : []).filter((a) => a && a.date && dayIndex(a.date, today) !== null)
+
+  const pick = (from, to) => list.filter((a) => {
+    const k = dayIndex(a.date, today)
+    return k >= from && k < to
+  })
+  const sum = (arr, f) => arr.reduce((acc, a) => acc + (Number(f(a)) || 0), 0)
+
+  const w = pick(0, 7)
+  const m28 = pick(0, 28)
+  const km = sum(w, (a) => a.distance_km)
+  const load = sum(w, (a) => a.train_load)
+  const load28 = sum(m28, (a) => a.train_load)
+
+  // 前四完整周（不含本周）：周一起算太麻烦，直接用 7 天滑窗，和用户「近四周」的直觉一致
+  const prev = []
+  for (let i = 1; i <= 4; i++) {
+    const seg = pick(i * 7, (i + 1) * 7)
+    prev.push({ km: sum(seg, (a) => a.distance_km), load: sum(seg, (a) => a.train_load), n: seg.length })
+  }
+  const avgKm = prev.reduce((acc, p) => acc + p.km, 0) / 4
+  const avgLoad = prev.reduce((acc, p) => acc + p.load, 0) / 4
+
+  // ACWR：28 天窗口里若不足 21 天有数据，比例会虚高，直接标「样本不足」
+  const acwr = load28 > 0 ? load / (load28 / 4) : null
+  const enough = m28.length >= 6
+
+  // 强度分布：小米五个区间里前三档算低强度（≈到有氧阈），后两档算高强度
+  const zoneSec = (k) => sum(w, (a) => ((a.zones || {})[k] || 0))
+  const lowSec = zoneSec('warmup') + zoneSec('fatburn') + zoneSec('aerobic')
+  const highSec = zoneSec('anaerobic') + zoneSec('extreme')
+  const totalSec = lowSec + highSec
+  const highPct = totalSec > 0 ? Math.round((highSec / totalSec) * 100) : null
+
+  // 最近一次
+  const sorted = list.slice().sort((a, b) => String(b.date + (b.time || '')).localeCompare(String(a.date + (a.time || ''))))
+  const last = sorted[0] || null
+  let streak = 0
+  {
+    const days = new Set(list.map((a) => a.date))
+    const dayOf = (i) => new Date(Date.parse(today + 'T00:00:00Z') - i * 86400000).toISOString().slice(0, 10)
+    // 今天还没跑不算断：从今天或昨天起，往回数连续的天
+    let start = days.has(dayOf(0)) ? 0 : 1
+    if (days.has(dayOf(start))) {
+      for (let i = start; i < 60; i++) {
+        if (!days.has(dayOf(i))) break
+        streak++
+      }
+    }
+  }
+
+  const flags = []
+  if (acwr !== null && enough) {
+    if (acwr > 1.5) flags.push({ tone: 'err', text: '负荷比 ' + acwr.toFixed(2) + ' 超过 1.5：这周是近四周均值的 1.5 倍以上，先别再加速，把下周压回 0.8–1.3。' })
+    else if (acwr > 1.3) flags.push({ tone: 'warn', text: '负荷比 ' + acwr.toFixed(2) + ' 偏高（舒适区 0.8–1.3），注意睡眠与晨脉。' })
+    else if (acwr < 0.8) flags.push({ tone: 'warn', text: '负荷比 ' + acwr.toFixed(2) + ' 偏低，属于减量周；若本来不是减量周，说明漏跑或漏同步。' })
+  }
+  if (km < target[0] * 0.6) flags.push({ tone: 'warn', text: '本周 ' + km.toFixed(1) + ' km，不到目标下限 ' + target[0] + ' km 的 60%。' })
+  if (highPct !== null && highPct > 30) flags.push({ tone: 'warn', text: '高强度占 ' + highPct + '%（80/20 目标 ≤20%），强度堆在同一个方向上了。' })
+
+  // 最近 8 个 7 天窗口的跑量（从旧到新），柱高按最大值归一
+  const weeks = []
+  for (let i = 7; i >= 0; i--) {
+    const seg = pick(i * 7, (i + 1) * 7)
+    const k = sum(seg, (a) => a.distance_km)
+    const from = new Date(Date.parse(today + 'T00:00:00Z') - (i * 7 + 6) * 86400000).toISOString().slice(5, 10)
+    weeks.push({ km: k, n: seg.length, now: i === 0, lab: i === 0 ? '本周' : 'W-' + i, label: i === 0 ? '本周' : '截至 ' + from + ' 的一周' })
+  }
+  const maxKm = weeks.reduce((m, w) => Math.max(m, w.km), 0)
+  weeks.forEach((w) => { w.pct = maxKm > 0 ? Math.max(4, Math.round((w.km / maxKm) * 100)) : 0 })
+
+  // 比赛预测（Riegel）：t2 = t1 * (d2/d1)^1.06，取近 90 天每条有效跑的外推最小值
+  let race = null
+  {
+    const targets = [{ k: '5K', d: 5 }, { k: '10K', d: 10 }, { k: '半马', d: 21.0975 }]
+    const cands = pick(0, 90).filter((a) => (Number(a.distance_km) || 0) >= 4.5 && (Number(a.duration_s) || 0) >= 600)
+    if (cands.length) {
+      const best = {}
+      cands.forEach((a) => {
+        const d = Number(a.distance_km)
+        const t = Number(a.duration_s)
+        targets.forEach((tg) => {
+          const pred = t * Math.pow(tg.d / d, 1.06)
+          if (!best[tg.k] || pred < best[tg.k].s) best[tg.k] = { s: pred, from: a }
+        })
+      })
+      const list2 = targets.filter((tg) => best[tg.k]).map((tg) => ({ k: tg.k, sec: best[tg.k].s, from: best[tg.k].from }))
+      const src = cands.slice().sort((a, b) => (Number(b.distance_km) > Number(a.distance_km) ? 1 : -1))[0]
+      race = {
+        list: list2.map((p) => ({ k: p.k, time: fmtDur(p.sec) })),
+        from: src.date.slice(5) + ' ' + Number(src.distance_km).toFixed(1) + ' km ' + fmtDur(src.duration_s),
+      }
+    }
+  }
+
+  return {
+    ok: list.length > 0,
+    weeks,
+    race,
+    today,
+    n: list.length,
+    w: { km, load, n: w.length, sec: sum(w, (a) => a.duration_s) },
+    prev,
+    avgKm,
+    avgLoad,
+    acwr,
+    acwrKnown: enough,
+    lowSec,
+    highSec,
+    highPct,
+    streak,
+    last,
+    target,
+    flags,
+  }
+}
+
+function fmtHours(sec) {
+  const h = sec / 3600
+  if (!h) return '0'
+  return h >= 10 ? String(Math.round(h)) : h.toFixed(1)
+}
+
+function kmProfileModel(gps, opts) {
       const o = opts || {}
       const W = o.w || 640
       const H = o.h || 60
@@ -1079,6 +1223,15 @@ window.__ModuleLoader__.load({
       .mf-kpis.is-3 .mf-kpi { padding: 7px 9px 8px; }
       .mf-kpis.is-3 .mf-kpi__value { font-size: 17px; letter-spacing: -.015em; }
       .mf-kpis.is-3 .mf-kpi__sub { font-size: 10px; }
+    .mf-kpis.is-4 { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+    @media (max-width: 560px) { .mf-kpis.is-4 { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+    .mf-weeks { display: grid; grid-template-columns: repeat(8, minmax(0, 1fr)); gap: 4px; align-items: end; margin-top: 14px; }
+    .mf-weeks__col { display: flex; flex-direction: column; align-items: center; justify-content: flex-end; gap: 5px; }
+    .mf-weeks__bar { flex: none; width: 100%; max-width: 16px; background: var(--mf-area); border-radius: 4px 4px 1px 1px; transition: background .15s; }
+    .mf-weeks__col.is-now .mf-weeks__bar { background: var(--mf-accent); }
+    .mf-weeks__col:hover .mf-weeks__bar { background: var(--mf-accent-soft); }
+    .mf-weeks__lab { font-size: 10px; line-height: 12px; color: var(--mf-text-3); text-align: center; font-variant-numeric: tabular-nums; }
+    .mf-weeks__col.is-now .mf-weeks__lab { color: var(--mf-text-2); }
       .mf-kv { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 0 18px; }
       .mf-kv.is-list { grid-template-columns: 1fr; gap: 0; margin-bottom: 10px; }
       .mf-kv__row { display: flex; justify-content: space-between; gap: 8px; padding: 5px 0; border-bottom: 1px solid var(--mf-border); }
@@ -2172,6 +2325,7 @@ const [scrolled, setScrolled] = useState(0)      // 面板正文已滚动距离�
         .filter((a) => typeFilter === 'all' || typeGroup(a && a.type) === typeFilter)
       const cloudView = cloudFiltered.slice(0, visibleCount)
       const localView = sortByDate(local, sortDir)
+      const tr = trainingModel(rows)
 
       // 胶囊本体：只显示「● 小米运动健康 · 8 分钟前」，条数一律不显示（用户要求），
       // 动作全部收进上拉菜单（像权限选择器那样）。
@@ -2810,6 +2964,56 @@ const [scrolled, setScrolled] = useState(0)      // 面板正文已滚动距离�
           : loading ? h('div', { style: { color: C.dim, marginBottom: 10, display: 'flex', alignItems: 'center', gap: 6 }, role: 'status' },
             h('span', { className: 'mf-spin' }, ico('spinner')), '云端汇总载入中…') : null,
 
+        // ---- 训练：本周量 / 负荷比 / 强度分布（口径见 trainingModel 注释）----
+        tr.ok ? h('section', { className: 'mf-card' },
+          h('div', { className: 'mf-card__head' },
+            h('strong', null, '训练'),
+            h('span', { className: 'mf-card__meta' }, '本周 vs 近四周 · 负荷比 ACWR · 强度分布'),
+          ),
+          h('div', { className: 'mf-kpis is-4' },
+            statCell('本周跑量', tr.w.km.toFixed(1) + ' km',
+              '目标 ' + tr.target[0] + '–' + tr.target[1] + ' · ' + tr.w.n + ' 次',
+              '最近 7 天（含今天）的距离合计'),
+            statCell('本周负荷', String(Math.round(tr.w.load)),
+              '4 周均 ' + Math.round(tr.avgLoad) + ' · 上周 ' + Math.round(tr.prev[0].load),
+              '小米每条运动自带的 train_load 之和；越大越累，跨周比较才有效'),
+            statCell('ACWR', tr.acwr === null ? '—' : tr.acwr.toFixed(2),
+              tr.acwr === null ? '样本不足' : (tr.acwrKnown ? '7 天 : 28 天日均' : '28 天不足 6 次，仅供参考'),
+              '急性:慢性负荷比。0.8–1.3 是常见舒适区，>1.5 受伤风险上升'),
+            statCell('强度分布', tr.highPct === null ? '—' : tr.highPct + '%',
+              '低 ' + fmtHours(tr.lowSec) + ' h · 高 ' + fmtHours(tr.highSec) + ' h',
+              '按小米五区间：热身+燃脂+有氧=低，无氧+极限=高。80/20 训练法要求高强度 ≤20%'),
+          ),
+          h('div', { className: 'mf-weeks', role: 'img', 'aria-label': '近 8 周跑量柱状图' },
+            tr.weeks.map((w, i) => h('div', {
+              key: i,
+              className: 'mf-weeks__col' + (w.now ? ' is-now' : ''),
+              title: w.label + '：' + w.km.toFixed(1) + ' km · ' + w.n + ' 次',
+            },
+              h('div', { className: 'mf-weeks__bar', style: { height: Math.max(2, Math.round(w.pct * 0.36)) + 'px' } }),
+              h('div', { className: 'mf-weeks__lab' }, w.lab)))),
+          tr.race ? h('div', { className: 'mf-card__foot' },
+            h('div', {
+              className: 'mf-card__title',
+              title: '按 Riegel 公式 t₂ = t₁ × (d₂/d₁)^1.06，用近 90 天每条 4.5 km 以上的跑外推后取最好值；只作参考，不等于实测成绩',
+            }, '比赛预测 · 样本 ' + tr.race.from),
+            h('div', { className: 'mf-chips' },
+              tr.race.list.map((p, i) => h('span', { key: i, className: 'mf-tag' }, p.k + ' ' + p.time))),
+          ) : null,
+          tr.flags.length ? h('div', { className: 'mf-card__foot' },
+            tr.flags.map((f, i) => h('div', {
+              key: i,
+              className: 'mf-note is-tight',
+              style: { color: f.tone === 'err' ? C.err : C.warn, marginTop: i ? 4 : 0 },
+            }, f.text)),
+          ) : null,
+          h('div', { className: 'mf-card__foot' },
+            '近 4 周周均 ' + tr.avgKm.toFixed(1) + ' km' +
+            (tr.streak > 0 ? ' · 连续训练 ' + tr.streak + ' 天' : '') +
+            (tr.last ? ' · 上次 ' + tr.last.date.slice(5) + ' ' + Number(tr.last.distance_km || 0).toFixed(1) + ' km' +
+              (tr.last.pace ? ' @' + tr.last.pace : '') : '')),
+        ) : null,
+
         // ---- 「这一天」：1 分钟心率曲线 + 睡眠分期色带 + 静息心率 + 当天课次 ----
         // 云端最细粒度就是 1 分钟；逐秒只在「本机镜像」里，所以这里标题写明粒度，避免误解。
         h('section', { className: 'mf-card' },
@@ -3122,6 +3326,7 @@ const [scrolled, setScrolled] = useState(0)      // 面板正文已滚动距离�
           filterByRange, sortByDate, seriesToSamples, buildChart, typeLabel,
           dayHrToPoints, stageTimeline, shiftDate, clockLabel, parseClock, trackPath,
           splitsSummary, kmProfileModel, gradeTone,
+          trainingModel, fmtHours,
       toCsv, dayCsv,
         }
         // 组件也给验收脚本一份：react-dom/server 直接渲染字符串，不必开整个面板。
