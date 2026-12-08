@@ -867,7 +867,7 @@ window.__ModuleLoader__.load({
 
       /* ── 菜单 ──────────────────────────────────────────────────────────── */
       .mf-menu {
-        position: fixed; width: 300px; max-height: min(72vh, 460px); overflow-y: auto;
+        position: fixed; width: 260px; max-height: min(64vh, 420px); overflow-y: auto;
         padding: 6px; z-index: 2147483000;
         background: var(--mf-surface); color: var(--mf-text);
         border: 1px solid var(--mf-border-strong); border-radius: var(--mf-r-lg);
@@ -895,17 +895,29 @@ window.__ModuleLoader__.load({
       .mf-menu__sep { height: 1px; background: var(--mf-border); margin: 5px 6px; }
 
       /* ── 面板外壳 ──────────────────────────────────────────────────────── */
+      /* ── 抽屉式面板：右侧整高滑出，不再是一张压在聊天上的浮卡 ─────────── */
+      .mf-panel-layer { display: contents; }
+      .mf-scrim {
+        position: fixed; inset: 0; z-index: 59;
+        background: color-mix(in srgb, #05070c 34%, transparent);
+        backdrop-filter: blur(1.5px);
+        animation: mf-fade 140ms ease-out;
+      }
+      @keyframes mf-fade { from { opacity: 0; } to { opacity: 1; } }
       .mf-panel {
-        position: fixed; right: 20px; bottom: 96px; width: 640px;
-        max-width: calc(100vw - 32px); max-height: min(80vh, 780px);
+        position: fixed; top: 0; right: 0; bottom: 0;
+        width: min(480px, 100vw); max-width: 100vw; height: 100%;
         display: flex; flex-direction: column; overflow: hidden;
         background: var(--mf-surface); color: var(--mf-text);
-        border: 1px solid var(--mf-border-strong); border-radius: 16px;
-        box-shadow: var(--mf-shadow); z-index: 60;
-        font-size: var(--mf-fs-3);
-        animation: mf-rise 160ms cubic-bezier(.2, .8, .2, 1);
+        border: 0; border-left: 1px solid var(--mf-border-strong);
+        border-radius: 0; box-shadow: -18px 0 40px color-mix(in srgb, #05070c 38%, transparent);
+        z-index: 60; font-size: var(--mf-fs-3);
+        animation: mf-slide-in 200ms cubic-bezier(.2, .8, .2, 1);
       }
-      @keyframes mf-rise { from { opacity: 0; transform: translateY(10px) scale(.99); } to { opacity: 1; transform: none; } }
+      @keyframes mf-slide-in { from { opacity: .55; transform: translateX(26px); } to { opacity: 1; transform: none; } }
+      @media (max-width: 520px) {
+        .mf-panel { width: 100vw; border-left: 0; }
+      }
       .mf-panel__head {
         display: flex; align-items: center; gap: 10px; flex: none;
         padding: 12px 14px 12px 16px;
@@ -1121,7 +1133,25 @@ window.__ModuleLoader__.load({
       .mf-note.is-live { color: var(--mf-text-2); }
       .mf-note.is-live .mf-note__row { display: flex; align-items: center; gap: 6px; margin-bottom: 5px; }
       .mf-note.is-tight { margin: 6px 0 0; font-size: var(--mf-fs-1); }
-      .mf-input.is-sm { width: auto; padding: 3px 7px; margin-bottom: 0; font-size: var(--mf-fs-1); }
+      /* 面板顶部的结果条：同步/登录的结果就写在最上面，不用往下翻 */
+      .mf-banner {
+        display: flex; align-items: flex-start; gap: 10px;
+        margin: 0 0 12px; padding: 9px 10px 9px 12px;
+        border: 1px solid var(--mf-border); border-left: 3px solid var(--mf-accent);
+        border-radius: 10px; background: var(--mf-shade);
+        font-size: var(--mf-fs-2); line-height: 1.55;
+        animation: mf-fade 140ms ease-out;
+      }
+      .mf-banner[data-tone="ok"] { border-left-color: var(--mf-ok); }
+      .mf-banner[data-tone="warn"] { border-left-color: var(--mf-warn); }
+      .mf-banner[data-tone="err"] { border-left-color: var(--mf-err); }
+      .mf-banner__text { flex: 1 1 auto; min-width: 0; color: var(--mf-text); white-space: pre-wrap; word-break: break-word; }
+      .mf-banner__x {
+        flex: none; width: 22px; height: 22px; display: grid; place-items: center;
+        border: 0; border-radius: 6px; background: transparent; color: var(--mf-text-3);
+        cursor: pointer; font-size: 12px;
+      }
+      .mf-banner__x:hover { background: var(--mf-hover); color: var(--mf-text); }      .mf-input.is-sm { width: auto; padding: 3px 7px; margin-bottom: 0; font-size: var(--mf-fs-1); }
       .mf-head { color: var(--mf-text-3); text-align: left; }
       .mf-head th { font-weight: 500; }
 
@@ -1263,7 +1293,6 @@ window.__ModuleLoader__.load({
     function Connector() {
       const theme = useHostTheme()
       const [scope, setScope] = useState(null)       // { home, heuristicActive, hint }
-      const [poll, setPoll] = useState(0)           // 轮询次数：用来延迟「兜底判定」
       const [here, setHere] = useState(null)         // 当前工作区路径（来自 uiWorkspace）
       const [health, setHealth] = useState(null)
       const [local, setLocal] = useState([])
@@ -1285,7 +1314,7 @@ window.__ModuleLoader__.load({
       const [tab, setTab] = useState('cloud')
       const [open, setOpen] = useState(false)
       const [menu, setMenu] = useState(false)            // 上拉菜单（像权限选择器那种）
-      const [pos, setPos] = useState({ left: 20, top: 300 })
+      const [pos, setPos] = useState({ left: 20, top: 300, below: false })
       const [hover, setHover] = useState(-1)
       const [busy, setBusy] = useState('')
       const [busyT0, setBusyT0] = useState(0)
@@ -1338,7 +1367,7 @@ const [scrolled, setScrolled] = useState(0)      // 面板正文已滚动距离�
             const r = await fetch('/api/mifit/scope' + q, { credentials: 'include', cache: 'no-store' })
             if (!r.ok) throw new Error('HTTP ' + r.status)
             const j = await r.json()
-            if (!stop) { setScope(j); setPoll((n) => n + 1) }
+            if (!stop) setScope(j)
           } catch (e) {
             if (!stop) setScope((s) => s || { home: null, heuristicActive: false, hint: 'scope 接口不可用：' + e.message })
           }
@@ -1606,9 +1635,12 @@ const [scrolled, setScrolled] = useState(0)      // 面板正文已滚动距离�
         setToast({ text, kind: 'info', at: t0 })
       }
       const finish = (text, kind) => {
-        setNote(text); setNoteKind(kind || 'info')
+        const k = kind || 'info'
+        setNote(text); setNoteKind(k)
         setToastPin(false)
-        setToast({ text, kind: kind || 'info', at: Date.now() })
+        // 面板开着时结果就写在面板正文里；此时再挂一个 toast 会在关面板后「晚点才冒出来」。
+        if (open) { setToast(null); return }
+        setToast({ text, kind: k, at: Date.now() })
       }
 
       const sync = async () => {
@@ -1789,21 +1821,26 @@ const [scrolled, setScrolled] = useState(0)      // 面板正文已滚动距离�
       }
 
       const openMenu = () => {
+        // 抽屉开着时，胶囊就是「关闭」：不再把菜单叠到面板上。
+        if (open) { closePanel(); return }
         const el = chipRef.current
         if (!el) return
         const r = el.getBoundingClientRect()
-        const W = 268
+        const W = 260
         const M = 8
         const vw = window.innerWidth || 1024
         const left = Math.min(Math.max(M, r.left + r.width / 2 - W / 2), Math.max(M, vw - W - M))
-        // 用 top + translateY(-100%) 定位：菜单底边钉在胶囊上方 8px，高矮都不用预知。
-        setPos({ left, top: Math.max(M, r.top - M) })
+        // 默认向上展开（底边钉在胶囊上方 8px）；上方放不下就翻到胶囊下面。
+        const below = r.top - M < 372
+        setPos({ left, top: below ? Math.round(r.bottom + M) : Math.max(M, Math.round(r.top - M)), below })
         setMenu(true)
         setHover(-1)
       }
 
       const closePanel = () => {
         setOpen(false)
+        setToast(null)
+        setToastPin(false)
         if (chipRef.current) chipRef.current.focus()
       }
 
@@ -1960,12 +1997,12 @@ const [scrolled, setScrolled] = useState(0)      // 面板正文已滚动距离�
 
       if (scope === null) return null
       // 判定优先级：① 工作区路径对比（最准）② 会话目录（宿主按 session id 反查）
-      // ③ 全局最近会话（兜底，已知不可靠）。都拿不到就隐藏，宁可不显示也不串区。
+      // ③ 最近活跃会话目录（兜底：拿不到 session id 时，比较「最近改动的会话目录名」）。
+      // 都拿不到就隐藏，宁可不显示也不串区。
       let active
       if (here && scope.home) active = normPath(here) === normPath(scope.home)
       else if (scope.sessionActive !== null && scope.sessionActive !== undefined) active = scope.sessionActive === true
-      else if (poll >= 6) active = scope.heuristicActive === true
-      else active = false
+      else active = scope.heuristicActive === true
       if (!active) return null
 
       const online = !!(health && health.ok)
@@ -1976,7 +2013,6 @@ const [scrolled, setScrolled] = useState(0)      // 面板正文已滚动距离�
         .filter((a) => typeFilter === 'all' || typeGroup(a && a.type) === typeFilter)
       const cloudView = cloudFiltered.slice(0, visibleCount)
       const localView = sortByDate(local, sortDir)
-      const noteColor = noteKind === 'err' ? C.err : noteKind === 'ok' ? C.ok : noteKind === 'warn' ? C.warn : C.dim
 
       // 胶囊本体：只显示「● 小米运动健康 · 8 分钟前」，条数一律不显示（用户要求），
       // 动作全部收进上拉菜单（像权限选择器那样）。
@@ -2052,7 +2088,7 @@ const [scrolled, setScrolled] = useState(0)      // 面板正文已滚动距离�
         'data-mifit-portal': createPortal ? 'body' : 'inline',
         onKeyDown: onMenuKey,
         className: 'mf-menu',
-        style: { left: pos.left, top: pos.top, transform: 'translateY(-100%)' },
+        style: { left: pos.left, top: pos.top, transform: pos.below ? 'none' : 'translateY(-100%)' },
       },
         h('div', { className: 'mf-menu__label', 'aria-hidden': 'true' }, '数据'),
         item(0, busy === 'sync' ? '同步中…' : '同步',
@@ -2374,8 +2410,9 @@ const [scrolled, setScrolled] = useState(0)      // 面板正文已滚动距离�
         }),
       ) : null
 
-      const panel = open ? h('div', {
+      const panelBox = open ? h('div', {
         role: 'dialog',
+        'aria-modal': 'true',
         'aria-label': '小米运动健康 数据面板',
         className: 'mf-panel',
       },
@@ -2398,6 +2435,16 @@ const [scrolled, setScrolled] = useState(0)      // 面板正文已滚动距离�
             ),
           ),
           h('div', { className: 'mf-panel__actions' },
+            h('button', {
+              type: 'button', onClick: sync, disabled: !!busy,
+              className: 'mf-btn is-quiet is-sm',
+              title: '重扫本机 Androws 镜像（不用开 App）',
+            }, busy === 'sync' ? '同步中…' : '同步'),
+            h('button', {
+              type: 'button', onClick: cloudSync, disabled: !!busy,
+              className: 'mf-btn is-sm is-primary',
+              title: '从 hlth.io.mi.com 增量拉取全部数据，不扫码',
+            }, busy === 'cloudsync' ? '云端同步中…' : '云端全量'),
             scrolled > 120 ? h('button', {
               type: 'button', onClick: scrollTop,
               className: 'mf-btn is-quiet is-sm',
@@ -2426,6 +2473,17 @@ const [scrolled, setScrolled] = useState(0)      // 面板正文已滚动距离�
             (BUSY_LABEL[busy] || '处理中'),
             h('span', { className: 'mf-dim' }, ' · 已用 ' + elapsed + 's')),
           h('div', { className: 'mf-bar', 'aria-hidden': 'true' }),
+        ) : null,
+
+        note && !busy ? h('div', {
+          className: 'mf-banner', 'data-tone': noteKind,
+          role: 'status', 'aria-live': 'polite',
+        },
+          h('span', { className: 'mf-banner__text' }, note),
+          h('button', {
+            type: 'button', className: 'mf-banner__x', 'aria-label': '关闭提示',
+            onClick: () => setNote(''),
+          }, '✕'),
         ) : null,
 
         h('section', { className: 'mf-card' },
@@ -2679,10 +2737,6 @@ const [scrolled, setScrolled] = useState(0)      // 面板正文已滚动距离�
           })() : null,
         ),
 
-        note ? h('div', {
-          role: 'status', 'aria-live': 'polite',
-          style: { color: noteColor, marginBottom: 8, lineHeight: 1.5, whiteSpace: 'normal' },
-        }, note) : null,
 
         h('div', { style: { borderTop: '1px solid ' + C.line, paddingTop: 8 } },
           h('div', { style: { display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: 6, flexWrap: 'wrap', gap: 6 } },
@@ -2826,6 +2880,15 @@ const [scrolled, setScrolled] = useState(0)      // 面板正文已滚动距离�
         ),
       ) : null
 
+      // 抽屉外壳：一层薄遮罩 + 右侧整高面板。点遮罩 = 关闭，Esc 也关。
+      const panel = open ? h('div', { className: 'mf-panel-layer' },
+        h('div', { className: 'mf-scrim', onClick: closePanel, 'aria-hidden': 'true' }),
+        panelBox,
+      ) : null
+      // 和菜单一样必须挂到 body：composer 容器带 transform，留在树里的话
+      // position: fixed 会以那个 30px 高的输入框为包含块（抽屉被压成一条）。
+      const panelEl = panel && createPortal ? createPortal(portalShell(panel), document.body) : panel
+
       const busyToast = busy
         ? (BUSY_LABEL[busy] || '处理中')
         : (toast ? toast.text : '')
@@ -2836,7 +2899,7 @@ const [scrolled, setScrolled] = useState(0)      // 面板正文已滚动距离�
         role: 'status', 'aria-live': 'polite', 'data-mifit-toast': '1',
         title: busy ? '' : (toastPin ? '已固定：点别处或按 Esc 关闭' : '点击固定，否则 3 秒后自动消失'),
         onMouseDown: (e) => e.stopPropagation(),
-        onClick: (e) => { e.stopPropagation(); if (!busy) setToastPin(true) },
+        onClick: (e) => { e.stopPropagation(); if (busy) return; if (toastPin) { setToastPin(false); setToast(null); return } setToastPin(true) },
         className: 'mf-toast',
         'data-tone': toastKind,
         'data-pinned': toastPin ? '1' : undefined,
@@ -2869,7 +2932,7 @@ const [scrolled, setScrolled] = useState(0)      // 面板正文已滚动距离�
         style: { display: 'flex', flexDirection: 'column', alignItems: 'flex-end', gap: 8 },
       },
         h('style', null, CSS),
-        toastEl, menuEl, chip, panel,
+        toastEl, menuEl, chip, panelEl,
       )
     }
 
