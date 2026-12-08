@@ -905,25 +905,27 @@ window.__ModuleLoader__.load({
       /* ── 抽屉式面板：右侧整高滑出，不再是一张压在聊天上的浮卡 ─────────── */
       .mf-panel-layer { display: contents; }
       .mf-scrim {
-        position: fixed; inset: 0; z-index: 59;
+        /* 从标题栏下方开始铺，别把窗口按钮一起盖住（那排按钮要能点） */
+        position: fixed; inset: 52px 0 0; z-index: 59;
         background: color-mix(in srgb, #05070c 34%, transparent);
         backdrop-filter: blur(1.5px);
         animation: mf-fade 140ms ease-out;
       }
       @keyframes mf-fade { from { opacity: 0; } to { opacity: 1; } }
       .mf-panel {
-        position: fixed; top: 0; right: 0; bottom: 0;
-        width: min(480px, 100vw); max-width: 100vw; height: 100%;
+        /* 让开 DSH 自己的窗口按钮条（标题栏高度约 44–48px），否则两套按钮会叠在一起 */
+        position: fixed; top: 52px; right: 12px; bottom: 12px;
+        width: min(460px, calc(100vw - 24px)); max-width: calc(100vw - 24px); height: auto;
         display: flex; flex-direction: column; overflow: hidden;
         background: var(--mf-surface); color: var(--mf-text);
-        border: 0; border-left: 1px solid var(--mf-border-strong);
-        border-radius: 0; box-shadow: -18px 0 40px color-mix(in srgb, #05070c 38%, transparent);
+        border: 1px solid var(--mf-border-strong);
+        border-radius: 14px; box-shadow: 0 18px 50px color-mix(in srgb, #05070c 46%, transparent);
         z-index: 60; font-size: var(--mf-fs-3);
         animation: mf-slide-in 200ms cubic-bezier(.2, .8, .2, 1);
       }
       @keyframes mf-slide-in { from { opacity: .55; transform: translateX(26px); } to { opacity: 1; transform: none; } }
       @media (max-width: 520px) {
-        .mf-panel { width: 100vw; border-left: 0; }
+        .mf-panel { top: 48px; right: 8px; bottom: 8px; width: calc(100vw - 16px); max-width: calc(100vw - 16px); }
       }
       .mf-panel__head {
         display: flex; align-items: center; gap: 10px; flex: none;
@@ -939,10 +941,17 @@ window.__ModuleLoader__.load({
         border: 1px solid color-mix(in srgb, var(--mf-accent) 28%, transparent);
       }
       .mf-panel__title {
-        display: flex; align-items: baseline; gap: 8px; min-width: 0;
+        display: flex; flex-direction: column; align-items: flex-start; gap: 1px; min-width: 0;
         font-size: var(--mf-fs-4); font-weight: 600; letter-spacing: .01em;
       }
+      .mf-panel__name { display: flex; align-items: center; gap: 7px; min-width: 0; }
       .mf-panel__title strong { flex: none; white-space: nowrap; }
+      .mf-panel__ver {
+        flex: none; align-self: center;
+        font-size: 10.5px; font-weight: 500; line-height: 1.5;
+        color: var(--mf-text-3); border: 1px solid var(--mf-border);
+        border-radius: 5px; padding: 0 5px;
+      }
       .mf-panel__sub {
         color: var(--mf-text-3); font-size: var(--mf-fs-1); font-weight: 400;
         white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
@@ -2441,11 +2450,13 @@ const [scrolled, setScrolled] = useState(0)      // 面板正文已滚动距离�
               h('rect', { x: 14.1, y: 2.5, width: 3.4, height: 15, rx: 1.7, fill: 'currentColor', opacity: 0.7 }),
             ),
             h('div', { className: 'mf-panel__title' },
-              h('strong', null, '小米运动健康'),
+              h('div', { className: 'mf-panel__name' },
+                h('strong', null, '小米运动健康'),
+                h('span', { className: 'mf-panel__ver', title: '插件版本（页面若没刷新，这里还是旧版本号）' }, 'v1.3.7'),
+              ),
               h('span', { className: 'mf-panel__sub' },
                 (online ? '本机镜像已连接' : '本机镜像未连接')
-                + ' · ' + (cloud ? (cloud.logged_in ? '云端已登录' : '云端未登录') : '云端状态未知')
-                + ' · v1.3.6'),
+                + ' · ' + (cloud ? (cloud.logged_in ? '云端已登录' : '云端未登录') : '云端状态未知')),
             ),
           ),
           h('div', { className: 'mf-panel__actions' },
