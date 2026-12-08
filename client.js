@@ -25,6 +25,20 @@ window.__ModuleLoader__.load({
     }
     let API = resolveApiBase()
 
+    // ── 自动更新偏好（跟别的软件一样由用户自己选，默认只开「面板自动刷新」）──────
+    // autoRefresh：面板打开时每 60s 静默重读本机状态与云端汇总（不触发云端同步）
+    // autoCloud  ：面板打开时每 10 分钟自动跑一次云端增量同步（会写云端缓存）
+    const PREF_DEFAULT = { autoRefresh: true, autoCloud: false }
+    function loadPrefs() {
+      try {
+        const raw = JSON.parse(localStorage.getItem('mifit.prefs') || '{}')
+        return Object.assign({}, PREF_DEFAULT, raw && typeof raw === 'object' ? raw : {})
+      } catch (e) { return Object.assign({}, PREF_DEFAULT) }
+    }
+    function savePrefs(p) {
+      try { localStorage.setItem('mifit.prefs', JSON.stringify(p)) } catch (e) { /* 隐私模式下写不了 */ }
+    }
+
     // 菜单必须挂到 document.body：DSH 外壳的 composer 容器带 transform，
     // 直接在里面用 position:fixed 会以那个容器为包含块，坐标被平移 —— 表现就是
     // 「点一下菜单闪到屏幕最右边」。宿主 boot 图里有 react-dom，优先用 createPortal。
@@ -1107,6 +1121,13 @@ function kmProfileModel(gps, opts) {
         cursor: pointer; line-height: 1;
       }
       .mf-menu__x:hover { background: var(--mf-hover); color: var(--mf-text); }
+      .mf-menu__back {
+        width: 18px; height: 18px; flex: none; display: grid; place-items: center;
+        margin-right: -2px; padding: 0 0 2px;
+        border: 0; border-radius: 5px; background: transparent; color: var(--mf-text-3);
+        font-size: 15px; line-height: 1; cursor: pointer;
+      }
+      .mf-menu__back:hover { background: var(--mf-hover); color: var(--mf-text); }
       .mf-menu__label {
         padding: 0; font-size: 11px; letter-spacing: .2px;
         color: var(--mf-text-2); font-weight: 600;
@@ -1137,6 +1158,10 @@ function kmProfileModel(gps, opts) {
         overflow: hidden; text-overflow: ellipsis; font-variant-numeric: tabular-nums;
         line-height: 1.35; margin-left: auto; }
       .mf-menu__sep { height: 1px; background: var(--mf-border); margin: 5px 4px; }
+      .mf-menu__note {
+        padding: 7px 8px 3px; font-size: 10.5px; line-height: 1.55;
+        color: var(--mf-text-3); letter-spacing: .01em;
+      }
 
       /* ── 面板外壳 ─────────────────────────────────────────────────────── */
       .mf-panel-layer { display: contents; }
@@ -1770,6 +1795,16 @@ const [scrolled, setScrolled] = useState(0)      // 面板正文已滚动距离�
       const [showLocal, setShowLocal] = useState(() => {
         try { return localStorage.getItem('mifit.showLocal') === '1' } catch (e) { return false }
       })
+      // 自动更新偏好 + 菜单二级页（'main' = 主菜单，'auto' = 自动更新设置）
+      const [prefs, setPrefs] = useState(loadPrefs)
+      const [menuPage, setMenuPage] = useState('main')
+      const setPref = (k, v) => setPrefs((p) => {
+        const next = Object.assign({}, p, { [k]: v })
+        savePrefs(next)
+        return next
+      })
+      // 菜单每次打开都从主菜单开始，避免上次停在二级页。
+      useEffect(() => { if (!menu) setMenuPage('main') }, [menu])
       const [loginOpen, setLoginOpen] = useState(false)
       const [mode, setMode] = useState('sms')        // 'sms' = 手机号验证码（官方主入口）| 'pwd' = 密码
       const [user, setUser] = useState('')
@@ -1896,12 +1931,14 @@ const [scrolled, setScrolled] = useState(0)      // 面板正文已滚动距离�
 
       // 打开就重取一次：芯片上的「本机 N 条」可能是几小时前挂载时算的。
       // 面板开着期间每 60s 静默刷新（quiet 不改 loading，避免每秒闪「刷新中」）。
+      // 是否自动刷新由「自动更新」设置决定，关掉后只在打开时读一次。
       useEffect(() => {
         if (!open) return undefined
         load({ quiet: true })
+        if (!prefs.autoRefresh) return undefined
         const t = setInterval(() => load({ quiet: true }), 60000)
         return () => clearInterval(t)
-      }, [open, load])
+      }, [open, load, prefs.autoRefresh])
 
       // 切回页面时补一次（30 秒节流），手机端休眠回来也能看到新数据。
       useEffect(() => {
@@ -2129,8 +2166,11 @@ const [scrolled, setScrolled] = useState(0)      // 面板正文已滚动距离�
         setBusy('')
       }
 
-      const cloudSync = async () => {
-        begin('cloudsync', '正在增量同步（运动 + 睡眠 + 心率 + 步数）…')
+      const cloudSync = async (opts) => {
+        // quiet：后台自动同步。不弹「正在同步」和「同步完成」提示，失败才提示。
+        const quiet = !!(opts && opts.quiet)
+        if (quiet) setBusy('cloudsync')
+        else begin('cloudsync', '正在增量同步（运动 + 睡眠 + 心率 + 步数）…')
         const t0 = Date.now()
         const badSteps = (r) => (r && Array.isArray(r.steps) ? r.steps.filter((s) => s.rc !== 0) : [])
         // 服务端把原因写在 message / hint / steps[].err 里，error/desc 只有少数路径才有。
@@ -2178,7 +2218,8 @@ const [scrolled, setScrolled] = useState(0)      // 面板正文已滚动距离�
             const base = '云端同步完成：' + (r.activities || 0) + ' 条运动 · '
               + (r.sleep_nights || 0) + ' 晚睡眠 · 耗时 ' + wall + 's'
               + (r.refresh && r.refresh.ok ? '（token 已自动续期）' : '')
-            if (bad.length) finish('部分步骤失败（' + bad.map((s) => s.step).join('、') + '）。' + base, 'warn')
+            if (quiet) { /* 后台同步成功不打扰，只更新数字 */ }
+            else if (bad.length) finish('部分步骤失败（' + bad.map((s) => s.step).join('、') + '）。' + base, 'warn')
             else finish(base, 'ok')
             setSnap(r)
           } else {
@@ -2190,6 +2231,26 @@ const [scrolled, setScrolled] = useState(0)      // 面板正文已滚动距离�
         }
         setBusy('')
       }
+
+      // 自动同步云端：定时器只在设置打开时建一次，回调走 ref 取最新的函数/状态，
+      // 这样 busy/cloud 变化不会重建定时器（重建会把「每 10 分钟」变成「每次渲染后重计时」）。
+      const cloudSyncRef = useRef(null)
+      cloudSyncRef.current = cloudSync
+      const busyRef = useRef('')
+      busyRef.current = busy
+      const cloudRef = useRef(null)
+      cloudRef.current = cloud
+      useEffect(() => {
+        if (!prefs.autoCloud) return undefined
+        const AUTO_MS = 10 * 60 * 1000
+        const t = setInterval(() => {
+          if (document.visibilityState !== 'visible') return   // 后台标签页不跑
+          if (busyRef.current) return                          // 正在同步/登录就跳过这一轮
+          if (!cloudRef.current || !cloudRef.current.logged_in) return
+          cloudSyncRef.current({ quiet: true })
+        }, AUTO_MS)
+        return () => clearInterval(t)
+      }, [prefs.autoCloud])
 
       const runCheck = async () => {
         begin('check', '正在把本机逐秒统计与云端聚合值逐条对照…')
@@ -2315,8 +2376,10 @@ const [scrolled, setScrolled] = useState(0)      // 面板正文已滚动距离�
       }
 
       const onMenuKey = (e) => {
-        if (e.key === 'Escape') {
+        if (e.key === 'Escape' || (e.key === 'ArrowLeft' && menuPage === 'auto')) {
           e.preventDefault(); e.stopPropagation()
+          // 二级页先退回主菜单，再按一次才关；跟系统菜单一致。
+          if (menuPage === 'auto') { setMenuPage('main'); return }
           setMenu(false)
           if (chipRef.current) chipRef.current.focus()
           return
@@ -2527,7 +2590,7 @@ const [scrolled, setScrolled] = useState(0)      // 面板正文已滚动距离�
           'data-hover': hover === i ? '1' : undefined,
           'data-danger': o.danger ? '1' : undefined,
           title: o.title || label,
-          onClick: () => { setMenu(false); onClick() },
+          onClick: () => { if (!o.keepOpen) setMenu(false); onClick() },
           onMouseEnter: () => setHover(i), onMouseLeave: () => setHover(-1),
           style: itemStyle(i, o),
         },
@@ -2555,44 +2618,70 @@ const [scrolled, setScrolled] = useState(0)      // 面板正文已滚动距离�
         },
       },
         h('div', { className: 'mf-menu__head' },
-          h('div', { className: 'mf-menu__label', 'aria-hidden': 'true' }, '数据',
-            snap && snap.last_sync
-              ? h('em', null, '更新于 ' + new Date(snap.last_sync).toTimeString().slice(0, 5))
-              : null),
+          menuPage === 'auto'
+            ? h('button', {
+              type: 'button', className: 'mf-menu__back', 'aria-label': '返回主菜单', title: '返回（Esc）',
+              onClick: () => setMenuPage('main'),
+            }, '‹')
+            : null,
+          h('div', { className: 'mf-menu__label', 'aria-hidden': 'true' },
+            menuPage === 'auto' ? '自动更新' : '数据',
+            menuPage === 'auto'
+              ? h('em', null, '只存在本机')
+              : (snap && snap.last_sync
+                ? h('em', null, '同步于 ' + new Date(snap.last_sync).toTimeString().slice(0, 5))
+                : null)),
           h('button', {
             type: 'button', className: 'mf-menu__x', 'aria-label': '关闭菜单', title: '关闭（Esc）',
             onClick: () => setMenu(false),
           }, ico('close', 12)),
         ),
-        item(0, busy === 'sync' ? '同步中…' : '同步',
-          busy === 'sync' ? elapsed + 's' : '本机 ' + localCount + ' 条', sync,
-          { busy: busy === 'sync', title: '重扫本机 Androws 镜像：读取 App 自己保存过的课次（逐秒心率/步频/步幅）' }),
-        item(1, busy === 'cloudsync' ? '云端同步中…' : '云端全量',
-          busy === 'cloudsync' ? elapsed + 's' : '云端 ' + (cloudCount || '—') + ' 条', cloudSync,
-          { busy: busy === 'cloudsync', title: '从 hlth.io.mi.com 增量拉取全部运动 + 睡眠 + 心率 + 步数，首次稍慢、之后通常 10 秒内，不扫码' }),
-        item(2, open ? '收起面板' : '详情', open ? '已打开' : '打开', () => { if (open) closePanel(); else setOpen(true) },
-          { title: '打开数据面板：会话状态、云端汇总、记录表、一致性校验' }),
-        h('div', { className: 'mf-menu__sep', 'aria-hidden': 'true' }),
-        cloud && cloud.logged_in
-          ? item(3, '换账号 / 重新登录', '已登录 ' + cloud.user_id, () => { setOpen(true); setLoginOpen(true) },
-              { title: '手机号 + 密码登录（换人指导时用），或清除本机登录态' })
-          : item(3, '登录小米账号', '未登录', () => { setOpen(true); setLoginOpen(true) },
-              { title: '手机号 + 密码登录，换取 miothealth serviceToken' }),
-        item(4, busy === 'cloud' ? '续期中…' : '免扫码续期',
-          busy === 'cloud' ? elapsed + 's' : (cloud && cloud.can_relogin_without_qr ? '可用' : '不可用'), relogin,
-          { busy: busy === 'cloud', title: '用本机 passToken 重新换 serviceToken，不用扫码' }),
-        item(5, showLocal ? '隐藏本机数据' : '显示本机数据', showLocal ? '当前显示' : '当前隐藏',
-          () => {
-            const v = !showLocal
-            setShowLocal(v)
-            try { localStorage.setItem('mifit.showLocal', v ? '1' : '0') } catch (e) { /* 隐私模式下写不了 */ }
-            if (!v) setTab('cloud')
-          },
-          { title: '本机镜像只存 App 自己保存过的课次；不想看就隐藏，云端全量不受影响' }),
-        cloud && cloud.logged_in
-          ? item(6, busy === 'logout' ? '清除中…' : '清除登录态', '删除本机 token', doLogout,
-              { busy: busy === 'logout', danger: true, title: '删除本机保存的 passToken / serviceToken' })
-          : null,
+        menuPage === 'auto'
+          ? [
+            item(10, '面板自动刷新', prefs.autoRefresh ? '每 60 秒 · 开' : '每 60 秒 · 关',
+              () => setPref('autoRefresh', !prefs.autoRefresh),
+              { keepOpen: true, title: '面板打开时每 60 秒静默重读本机状态与云端汇总；不触发云端同步' }),
+            item(11, '自动同步云端', prefs.autoCloud ? '每 10 分钟 · 开' : '每 10 分钟 · 关',
+              () => setPref('autoCloud', !prefs.autoCloud),
+              { keepOpen: true, title: '面板打开时每 10 分钟自动跑一次云端增量同步（会写云端缓存）' }),
+            h('div', { className: 'mf-menu__note' },
+              '关掉后只有点「同步」「云端全量」「刷新」才会更新。设置存在本机浏览器里，刷新页面保留。'),
+          ]
+          : [
+            item(0, busy === 'sync' ? '同步中…' : '同步',
+              busy === 'sync' ? elapsed + 's' : '本机 ' + localCount + ' 条', sync,
+              { busy: busy === 'sync', title: '重扫本机 Androws 镜像：读取 App 自己保存过的课次（逐秒心率/步频/步幅）' }),
+            item(1, busy === 'cloudsync' ? '云端同步中…' : '云端全量',
+              busy === 'cloudsync' ? elapsed + 's' : '云端 ' + (cloudCount || '—') + ' 条', cloudSync,
+              { busy: busy === 'cloudsync', title: '从 hlth.io.mi.com 增量拉取全部运动 + 睡眠 + 心率 + 步数，首次稍慢、之后通常 10 秒内，不扫码' }),
+            item(2, open ? '收起面板' : '详情', open ? '已打开' : '打开', () => { if (open) closePanel(); else setOpen(true) },
+              { title: '打开数据面板：会话状态、云端汇总、记录表、一致性校验' }),
+            h('div', { className: 'mf-menu__sep', 'aria-hidden': 'true' }),
+            cloud && cloud.logged_in
+              ? item(3, '换账号 / 重新登录', '已登录 ' + cloud.user_id, () => { setOpen(true); setLoginOpen(true) },
+                  { title: '手机号 + 密码登录（换人指导时用），或清除本机登录态' })
+              : item(3, '登录小米账号', '未登录', () => { setOpen(true); setLoginOpen(true) },
+                  { title: '手机号 + 密码登录，换取 miothealth serviceToken' }),
+            item(4, busy === 'cloud' ? '续期中…' : '免扫码续期',
+              busy === 'cloud' ? elapsed + 's' : (cloud && cloud.can_relogin_without_qr ? '可用' : '不可用'), relogin,
+              { busy: busy === 'cloud', title: '用本机 passToken 重新换 serviceToken，不用扫码' }),
+            item(5, showLocal ? '隐藏本机数据' : '显示本机数据', showLocal ? '当前显示' : '当前隐藏',
+              () => {
+                const v = !showLocal
+                setShowLocal(v)
+                try { localStorage.setItem('mifit.showLocal', v ? '1' : '0') } catch (e) { /* 隐私模式下写不了 */ }
+                if (!v) setTab('cloud')
+              },
+              { title: '本机镜像只存 App 自己保存过的课次；不想看就隐藏，云端全量不受影响' }),
+            item(7, '自动更新',
+              (prefs.autoRefresh ? '刷新开' : '刷新关') + ' · ' + (prefs.autoCloud ? '云端开' : '云端关'),
+              () => setMenuPage('auto'),
+              { keepOpen: true, title: '由你决定要不要自动刷新、自动同步云端' }),
+            cloud && cloud.logged_in
+              ? item(6, busy === 'logout' ? '清除中…' : '清除登录态', '删除本机 token', doLogout,
+                  { busy: busy === 'logout', danger: true, title: '删除本机保存的 passToken / serviceToken' })
+              : null,
+          ],
       ) : null
 
       // 不再用全屏 scrim：透明遮罩会盖住胶囊本身，点一下先命中遮罩，
@@ -2900,7 +2989,7 @@ const [scrolled, setScrolled] = useState(0)      // 面板正文已滚动距离�
               h('span', { className: 'mf-panel__sub' },
                 (online ? '本机镜像已连接' : '本机镜像未连接')
                 + ' · ' + (cloud ? (cloud.logged_in ? '云端已登录' : '云端未登录') : '云端状态未知')
-                + (updatedAt ? ' · 更新于 ' + new Date(updatedAt).toTimeString().slice(0, 5) : '')),
+                + (updatedAt ? ' · 读取于 ' + new Date(updatedAt).toTimeString().slice(0, 5) : '')),
             ),
           ),
           h('div', { className: 'mf-panel__actions' },
@@ -2917,7 +3006,9 @@ const [scrolled, setScrolled] = useState(0)      // 面板正文已滚动距离�
             h('button', {
               type: 'button', onClick: () => load(), disabled: !!busy || loading,
               className: 'mf-btn is-quiet is-sm',
-              title: '重新读取本机镜像与云端状态（打开面板时也会自动刷新）',
+              title: prefs.autoRefresh
+                ? '立即重读本机镜像与云端状态（自动刷新已开：面板打开时每 60 秒一次）'
+                : '立即重读本机镜像与云端状态（自动刷新已关，只有点这里才更新）',
             }, loading ? '刷新中…' : '刷新'),
             scrolled > 120 ? h('button', {
               type: 'button', onClick: scrollTop,
