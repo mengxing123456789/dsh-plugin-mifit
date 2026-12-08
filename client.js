@@ -875,6 +875,13 @@ window.__ModuleLoader__.load({
         animation: mf-pop 120ms ease-out;
       }
       @keyframes mf-pop { from { opacity: 0; transform: translateY(6px) scale(.985); } to { opacity: 1; transform: none; } }
+      .mf-menu__head { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+      .mf-menu__x {
+        width: 22px; height: 22px; flex: none; display: grid; place-items: center;
+        border: 0; border-radius: 6px; background: transparent; color: var(--mf-text-3);
+        font-size: 12px; cursor: pointer; line-height: 1;
+      }
+      .mf-menu__x:hover { background: var(--mf-hover); color: var(--mf-text); }
       .mf-menu__label {
         padding: 6px 10px 4px; font-size: var(--mf-fs-1); letter-spacing: .08em;
         text-transform: uppercase; color: var(--mf-text-3);
@@ -2090,7 +2097,13 @@ const [scrolled, setScrolled] = useState(0)      // 面板正文已滚动距离�
         className: 'mf-menu',
         style: { left: pos.left, top: pos.top, transform: pos.below ? 'none' : 'translateY(-100%)' },
       },
-        h('div', { className: 'mf-menu__label', 'aria-hidden': 'true' }, '数据'),
+        h('div', { className: 'mf-menu__head' },
+          h('div', { className: 'mf-menu__label', 'aria-hidden': 'true' }, '数据'),
+          h('button', {
+            type: 'button', className: 'mf-menu__x', 'aria-label': '关闭菜单', title: '关闭（Esc）',
+            onClick: () => setMenu(false),
+          }, '✕'),
+        ),
         item(0, busy === 'sync' ? '同步中…' : '同步',
           busy === 'sync' ? elapsed + 's' : '本机 ' + localCount + ' 条', sync,
           { busy: busy === 'sync', title: '重扫本机 Androws 镜像：读取 App 自己保存过的课次（逐秒心率/步频/步幅）' }),
@@ -2431,7 +2444,8 @@ const [scrolled, setScrolled] = useState(0)      // 面板正文已滚动距离�
               h('strong', null, '小米运动健康'),
               h('span', { className: 'mf-panel__sub' },
                 (online ? '本机镜像已连接' : '本机镜像未连接')
-                + ' · ' + (cloud ? (cloud.logged_in ? '云端已登录' : '云端未登录') : '云端状态未知')),
+                + ' · ' + (cloud ? (cloud.logged_in ? '云端已登录' : '云端未登录') : '云端状态未知')
+                + ' · v1.3.6'),
             ),
           ),
           h('div', { className: 'mf-panel__actions' },
