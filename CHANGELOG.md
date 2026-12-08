@@ -2,6 +2,25 @@
 
 遵循 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/) 与[语义化版本](https://semver.org/lang/zh-CN/)。
 
+## [1.4.4] - 2026-12-08
+
+### Added — 数据不再「挂载时算一次」
+
+- 打开面板即重新拉取（本机镜像 / 云端状态 / 汇总 / 记录），副标题显示「更新于 hh:mm」。
+  原先 `load()` 只在组件挂载时跑一次，页面开了一整天，芯片上的「本机 N 条」还是早上的数字。
+- 面板开着时每 60 秒静默刷新（`load({quiet:true})` 不切 loading，不会每分闪一次「刷新中」）；
+  切回标签页且距上次刷新超过 30 秒时补一次，手机端休眠回来也能看到新数据。
+- 面板头部新增「刷新」按钮，走非静默路径，有可见反馈。
+
+### Added — 持续集成
+
+- `.github/workflows/ci.yml`：push / PR 触发，跑语法检查、60 条 jsdom UI 测试、版本与 CHANGELOG 一致性。
+- `devDependencies`（react 18 / react-dom 18 / jsdom 24）+ `package-lock.json`，`npm ci && npm test` 一条命令跑全部测试；
+  之前测试依赖一个临时目录里的 node_modules，仓库本身跑不起来。
+
+### Fixed
+
+- `.gitignore` 里一行注释是乱码（早期按 ANSI 写入的中文），重写为 UTF-8；顺带忽略 `.npmrc`。
 ## [1.4.3] - 2026-12-08
 
 ### Fixed — 文字发虚、菜单右侧被裁

@@ -5,6 +5,7 @@ dist/
 
 # 本机专用配置（含绝对路径，别外传）
 config.local.json
+.npmrc
 
 # 开发笔记（含个人数据样例，不公开）
 client.notes.md
@@ -33,5 +34,5 @@ __pycache__/
 *.pyc
 .venv/
 
-# ������ƹ��߲ݸ�
+# 本地设计打磨工具草稿
 .taste-skill/

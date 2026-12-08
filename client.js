@@ -1460,6 +1460,7 @@ window.__ModuleLoader__.load({
       const [toastPin, setToastPin] = useState(false)
       const [toastPos, setToastPos] = useState({ right: 20, bottom: 58 })
       const [loading, setLoading] = useState(true)
+      const [updatedAt, setUpdatedAt] = useState(0)
       const [range, setRange] = useState('all')          // 'all' | '30' | '90'
       const [typeFilter, setTypeFilter] = useState('all') // 'all' | 'run' | 'walk' | 'cycle' | 'other'
       const [sortDir, setSortDir] = useState('desc')
@@ -1487,6 +1488,7 @@ const [scrolled, setScrolled] = useState(0)      // 面板正文已滚动距离�
       const panelBodyRef = useRef(null)
       const detailSeq = useRef(0)
       const toastRef = useRef(null)
+      const updatedRef = useRef(0)
 
       // 作用域：路径对比优先，宿主「最近会话」只作兜底。（这段逻辑不允许改）
       useEffect(() => {
@@ -1525,8 +1527,9 @@ const [scrolled, setScrolled] = useState(0)      // 面板正文已滚动距离�
         }
       }, [])
 
-      const load = useCallback(async () => {
-        setLoading(true)
+      const load = useCallback(async (opts) => {
+        const quiet = !!(opts && opts.quiet)
+        if (!quiet) setLoading(true)
         try {
           const hlt = await get('/health')
           setHealth(hlt)
@@ -1586,10 +1589,32 @@ const [scrolled, setScrolled] = useState(0)      // 面板正文已滚动距离�
         } catch (e) {
           setRowsErr(errMsg(e))
         }
-        setLoading(false)
+        if (!quiet) setLoading(false)
+        updatedRef.current = Date.now()
+        setUpdatedAt(updatedRef.current)
       }, [])
 
       useEffect(() => { load() }, [load])
+
+      // 打开就重取一次：芯片上的「本机 N 条」可能是几小时前挂载时算的。
+      // 面板开着期间每 60s 静默刷新（quiet 不改 loading，避免每秒闪「刷新中」）。
+      useEffect(() => {
+        if (!open) return undefined
+        load({ quiet: true })
+        const t = setInterval(() => load({ quiet: true }), 60000)
+        return () => clearInterval(t)
+      }, [open, load])
+
+      // 切回页面时补一次（30 秒节流），手机端休眠回来也能看到新数据。
+      useEffect(() => {
+        const onVis = () => {
+          if (document.visibilityState !== 'visible') return
+          if (Date.now() - (updatedRef.current || 0) < 30000) return
+          load({ quiet: true })
+        }
+        document.addEventListener('visibilitychange', onVis)
+        return () => document.removeEventListener('visibilitychange', onVis)
+      }, [load])
 
       // 「这一天」按需加载：只在面板打开且选中日期变化时取，不跟轮询。
       const loadDay = useCallback(async (date) => {
@@ -2571,7 +2596,8 @@ const [scrolled, setScrolled] = useState(0)      // 面板正文已滚动距离�
               ),
               h('span', { className: 'mf-panel__sub' },
                 (online ? '本机镜像已连接' : '本机镜像未连接')
-                + ' · ' + (cloud ? (cloud.logged_in ? '云端已登录' : '云端未登录') : '云端状态未知')),
+                + ' · ' + (cloud ? (cloud.logged_in ? '云端已登录' : '云端未登录') : '云端状态未知')
+                + (updatedAt ? ' · 更新于 ' + new Date(updatedAt).toTimeString().slice(0, 5) : '')),
             ),
           ),
           h('div', { className: 'mf-panel__actions' },
@@ -2585,6 +2611,11 @@ const [scrolled, setScrolled] = useState(0)      // 面板正文已滚动距离�
               className: 'mf-btn is-sm is-primary',
               title: '从 hlth.io.mi.com 增量拉取全部数据，不扫码',
             }, busy === 'cloudsync' ? '云端同步中…' : '云端全量'),
+            h('button', {
+              type: 'button', onClick: () => load(), disabled: !!busy || loading,
+              className: 'mf-btn is-quiet is-sm',
+              title: '重新读取本机镜像与云端状态（打开面板时也会自动刷新）',
+            }, loading ? '刷新中…' : '刷新'),
             scrolled > 120 ? h('button', {
               type: 'button', onClick: scrollTop,
               className: 'mf-btn is-quiet is-sm',

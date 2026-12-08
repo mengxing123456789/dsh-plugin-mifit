@@ -4,6 +4,7 @@
 
 [![license](https://img.shields.io/badge/license-MIT-blue.svg)](./LICENSE)
 [![node](https://img.shields.io/badge/node-%3E%3D20-3c873a.svg)](https://nodejs.org)
+[![CI](https://github.com/mengxing123456789/dsh-plugin-mifit/actions/workflows/ci.yml/badge.svg)](https://github.com/mengxing123456789/dsh-plugin-mifit/actions/workflows/ci.yml)
 [![platform](https://img.shields.io/badge/platform-Windows%20%7C%20macOS%20%7C%20Linux-lightgrey.svg)](#兼容性)
 
 ---
@@ -290,14 +291,13 @@ node --check index.js && node --check client.js
 # 自检（需要 DSH Web 在跑；MIFIT_WORKSPACE 指到你的工作区）
 node selfcheck.mjs http://127.0.0.1:56110
 
-# 浏览器半边的单元测试（需要 react@18 / react-dom@18 / jsdom@24）
-export MIFIT_TEST_DEPS=file:///C:/deps/node_modules
-node test_profile.mjs ./client.js     # 19 条：海拔剖面模型与渲染
-node test_toast.mjs   ./client.js     # 22 条：胶囊 / 菜单 / 面板状态机
-node test_export.mjs  ./client.js     # 19 条：CSV 拼装与导出接线
+# 浏览器半边的单元测试（依赖已列入 devDependencies，装一次即可）
+npm ci            # 只装 react/react-dom/jsdom，共 68 个包，约 6 秒
+npm test          # 60 条：22 胶囊/菜单/面板 + 19 海拔剖面 + 19 CSV 导出
+npm run check     # 只做语法检查
 ```
 
-Windows PowerShell 里把 `export` 换成 `$env:MIFIT_TEST_DEPS = "file:///C:/deps/node_modules"`。
+不想装依赖时，也可以用 `MIFIT_TEST_DEPS` 指向任意装好这三个包的 `node_modules` 目录。CI 上跑的就是 `npm ci && npm test`。
 
 `render_smoke.mjs` / `render_day.mjs` / `render_detail.mjs` 是渲染冒烟脚本，把面板结构打进 HTML 便于肉眼比对。
 
