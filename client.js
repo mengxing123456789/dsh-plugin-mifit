@@ -1184,6 +1184,20 @@ function kmProfileModel(gps, opts) {
         overflow: hidden; text-overflow: ellipsis; font-variant-numeric: tabular-nums;
         line-height: 1.35; margin-left: auto; }
       .mf-menu__sep { height: 1px; background: var(--mf-border); margin: 5px 4px; }
+      .mf-menu__sect {
+        padding: 8px 12px 2px;
+        font-size: 10.5px; letter-spacing: .08em; font-weight: 500;
+        color: var(--mf-text-2); opacity: .8; user-select: none;
+      }
+      .mf-menu__sect:first-child { padding-top: 10px; }
+      .mf-menu__meta {
+        padding: 2px 12px 8px;
+        font-size: 11px; line-height: 1.55; color: var(--mf-text-2);
+      }
+      .mf-menu__meta:empty { display: none; }
+      .mf-menu__warn { color: var(--mf-warn); }
+      .mf-menu__item[data-disabled="1"] { opacity: .55; }
+      .mf-menu__item[data-disabled="1"] .mf-menu__hint { opacity: .85; }
       .mf-menu__note {
         padding: 7px 8px 3px; font-size: 10.5px; line-height: 1.55;
         color: var(--mf-text-3); letter-spacing: .01em;
@@ -1971,22 +1985,75 @@ const [scrolled, setScrolled] = useState(0)      // 面板正文已滚动距离�
       // ── 插件本体更新 ───────────────────────────────────────────────────
       // 只查 GitHub 上的 latest Release；发现新版时按用户偏好决定「只提示」还是
       // 「自动 git 快进安装」。查询失败不影响任何数据功能。
+      const REPO_FALLBACK = 'mengxing123456789/dsh-plugin-mifit'
+      const cmpVer = (a, b) => {
+        const pa = String(a || '').replace(/^v/i, '').split(/[.+-]/)
+        const pb = String(b || '').replace(/^v/i, '').split(/[.+-]/)
+        for (let i = 0; i < Math.max(pa.length, pb.length); i += 1) {
+          const x = Number(pa[i] || 0)
+          const y = Number(pb[i] || 0)
+          if (Number.isFinite(x) && Number.isFinite(y) && x !== y) return x > y ? 1 : -1
+        }
+        return 0
+      }
+      // 宿主旧版（v1.5.x）没有 /api/mifit/update 时，浏览器直接问 GitHub：
+      // api.github.com 支持跨域，拿不到就退到 raw 的 package.json，至少能判「有没有新版」。
+      const checkUpdateDirect = useCallback(async () => {
+        const current = (scope && scope.version) || ''
+        const repo = (scope && scope.repo) || REPO_FALLBACK
+        const ok = (latest, tag, url, source, notes) => ({
+          ok: true, current, latest, tag, url, notes: notes || '', source, repo,
+          updateAvailable: cmpVer(latest, current) > 0,
+        })
+        try {
+          const res = await fetch('https://api.github.com/repos/' + repo + '/releases/latest', {
+            cache: 'no-store', headers: { Accept: 'application/vnd.github+json' },
+          })
+          if (res.ok) {
+            const j = await res.json()
+            const tag = String(j.tag_name || '')
+            return ok(tag.replace(/^v/i, ''), tag, j.html_url, 'browser_api', String(j.body || '').slice(0, 1400))
+          }
+        } catch (e) { /* 断网/被拦：走 raw */ }
+        try {
+          const res = await fetch('https://raw.githubusercontent.com/' + repo + '/main/package.json', { cache: 'no-store' })
+          if (res.ok) {
+            const p = await res.json()
+            const v = String(p.version || '').trim()
+            return ok(v, 'v' + v, 'https://github.com/' + repo + '/releases', 'browser_raw')
+          }
+        } catch (e) { /* 两条都不通 */ }
+        return { ok: false, current, repo, error: 'unavailable' }
+      }, [scope])
+
       const checkUpdate = useCallback(async (force) => {
-        setUpd((u) => ({ state: 'checking', data: u.data, error: null }))
+        setUpd((u) => ({ state: 'checking', data: u.data, error: null, hostOutdated: u.hostOutdated }))
         try {
           const data = await get('/api/mifit/update' + (force ? '?force=1' : ''))
           setUpd({
             state: 'done',
             data,
+            hostOutdated: false,
             error: data && data.ok ? null : ((data && (data.message || data.error)) || 'check_failed'),
           })
           return data
         } catch (e) {
           const msg = String((e && e.message) || e)
-          setUpd({ state: 'error', data: null, error: msg })
+          // 「没有这个接口」= 插件宿主还是旧版；此时浏览器直连 GitHub，功能不至于整块废掉。
+          if (/没有这个接口|not_found|HTTP 404/i.test(msg)) {
+            const direct = await checkUpdateDirect()
+            setUpd({
+              state: 'done',
+              data: direct,
+              hostOutdated: true,
+              error: direct.ok ? null : 'unavailable',
+            })
+            return direct
+          }
+          setUpd({ state: 'error', data: null, error: msg, hostOutdated: false })
           return null
         }
-      }, [])
+      }, [checkUpdateDirect])
 
       const openExternal = (url) => {
         let opened = false
@@ -2001,7 +2068,11 @@ const [scrolled, setScrolled] = useState(0)      // 面板正文已滚动距离�
         try {
           return await post('/api/mifit/update/apply')
         } catch (e) {
-          return { ok: false, error: 'request_failed', detail: String((e && e.message) || e) }
+          const msg = String((e && e.message) || e)
+          if (/没有这个接口|not_found|HTTP 404/i.test(msg)) {
+            return { ok: false, error: 'host_outdated', detail: '插件宿主还是旧版：重载插件（GUI 插件页关→开）后才能一键安装' }
+          }
+          return { ok: false, error: 'request_failed', detail: msg }
         }
       }, [])
 
@@ -2689,6 +2760,8 @@ const [scrolled, setScrolled] = useState(0)      // 面板正文已滚动距离�
           className: 'mf-menu__item',
           'data-hover': hover === i ? '1' : undefined,
           'data-danger': o.danger ? '1' : undefined,
+          'data-disabled': o.disabled ? '1' : undefined,
+          'aria-disabled': o.disabled ? 'true' : undefined,
           title: o.title || label,
           onClick: () => { if (!o.keepOpen) setMenu(false); onClick() },
           onMouseEnter: () => setHover(i), onMouseLeave: () => setHover(-1),
@@ -2699,6 +2772,77 @@ const [scrolled, setScrolled] = useState(0)      // 面板正文已滚动距离�
               h('span', { className: 'mf-spin' }, ico('spinner')), label) : label),
           hint ? h('span', { className: 'mf-menu__hint' }, hint) : null,
         )
+      }
+
+      const sect = (k, text) => h('div', { key: 'sect' + k, className: 'mf-menu__sect', 'aria-hidden': 'true' }, text)
+      const metaLine = (k, text) => h('div', { key: 'meta' + k, className: 'mf-menu__meta' }, text)
+
+      const scopeVersion = (scope && scope.version) || ''
+      const updOk = !!(upd.data && upd.data.ok)
+      const updLatest = (upd.data && upd.data.latest) || ''
+      const updStrategy = (upd.data && upd.data.strategy) || 'unknown'
+      const canInstall = !!(updOk && upd.data.updateAvailable && updStrategy === 'git' && !upd.hostOutdated)
+      const installWhy = upd.hostOutdated
+        ? '宿主旧版：重载插件后可用'
+        : !updOk
+          ? '先检查更新'
+          : !upd.data.updateAvailable
+            ? '已是最新，无需安装'
+            : updStrategy !== 'git'
+              ? '非 git 安装：按发布页说明手动更新'
+              : 'git pull --ff-only；有本地改动会拒绝'
+      const updHint = upd.state === 'checking'
+        ? '检查中…'
+        : updOk
+          ? (upd.data.updateAvailable
+            ? 'v' + (upd.data.current || scopeVersion || '?') + ' → v' + updLatest
+            : 'v' + (scopeVersion || upd.data.current || '?') + ' · 已最新')
+          : upd.hostOutdated
+            ? 'v' + (scopeVersion || '?') + ' · 查不到新版'
+            : upd.state === 'error' ? '检查失败 · 点此重试' : '点此检查'
+      const onCheckUpdate = async () => {
+        const d = await checkUpdate(true)
+        if (!d || !d.ok) {
+          setToast({
+            text: '检查更新失败：' + ((d && (d.message || d.error)) || (upd && upd.error) || '网络不可用'),
+            kind: 'err', at: Date.now(),
+          })
+          return
+        }
+        setToast({
+          text: d.updateAvailable
+            ? '发现新版本 v' + d.latest + (d.source && d.source.startsWith('browser') ? '（浏览器直连查询）' : '')
+            : '已是最新版本 v' + (d.current || scopeVersion || '?'),
+          kind: d.updateAvailable ? 'info' : 'ok',
+          at: Date.now(),
+        })
+      }
+      const onInstallUpdate = async () => {
+        if (!canInstall) {
+          setToast({ text: '暂不能一键安装：' + installWhy, kind: 'info', at: Date.now() })
+          return
+        }
+        setUpd((u) => ({ ...u, state: 'installing' }))
+        const out = await installUpdate()
+        setUpd((u) => ({ ...u, state: 'done' }))
+        const from = (out && out.from) || (upd.data && upd.data.current) || '?'
+        const to = (out && out.to) || updLatest || '?'
+        setToast({
+          text: out && out.ok
+            ? (from === to ? '插件已是最新 v' + to : '插件已更新 v' + from + ' → v' + to + '，重载插件后生效')
+            : '安装失败：' + ((out && (out.detail || out.error)) || '未知原因'),
+          kind: out && out.ok ? 'ok' : 'err',
+          at: Date.now(),
+        })
+      }
+      const onOpenRelease = () => {
+        const url = (upd.data && upd.data.url)
+          || ('https://github.com/' + ((upd.data && upd.data.repo) || REPO_FALLBACK) + '/releases')
+        const opened = openExternal(url)
+        setToast({
+          text: opened ? '已打开发布页' : '链接已复制到剪贴板',
+          kind: 'info', at: Date.now(),
+        })
       }
 
       const menuNode = menu ? h('div', {
@@ -2738,22 +2882,46 @@ const [scrolled, setScrolled] = useState(0)      // 面板正文已滚动距离�
         ),
         menuPage === 'auto'
           ? [
-            item(10, '面板自动刷新', prefs.autoRefresh ? '每 60 秒 · 开' : '每 60 秒 · 关',
+            sect(1, '插件本体'),
+            item(10, upd.state === 'checking' ? '检查中…' : '检查更新', updHint, onCheckUpdate,
+              { keepOpen: true, busy: upd.state === 'checking', title: '立刻查一次 GitHub 最新 Release（强制，不走 30 分钟缓存）' }),
+            item(11, upd.state === 'installing' ? '安装中…' : '安装更新',
+              canInstall ? 'v' + (upd.data && upd.data.current) + ' → v' + updLatest : installWhy,
+              onInstallUpdate,
+              { keepOpen: true, busy: upd.state === 'installing', disabled: !canInstall, title: installWhy }),
+            item(12, '打开发布页', 'Releases', onOpenRelease,
+              { keepOpen: true, title: '在浏览器打开 GitHub Releases；弹窗被拦时把链接复制到剪贴板' }),
+            metaLine(1, '当前 v' + (scopeVersion || '?')
+              + (updOk ? ' · 最新 v' + (updLatest || '?') : '')
+              + (upd.data && upd.data.checked_at ? ' · 查于 ' + fmtClock(upd.data.checked_at, '—') : '')
+              + (upd.data && upd.data.source
+                ? ' · ' + ({ api: 'API', redirect: 'Release 跳转', raw: 'raw 清单' }[upd.data.source] || '浏览器直连')
+                : '')
+              + (upd.data && upd.data.cached ? ' · 缓存' : '')),
+            upd.hostOutdated
+              ? h('div', { key: 'meta2', className: 'mf-menu__meta' },
+                h('span', { className: 'mf-menu__warn' }, '宿主还是旧版：一键安装要重载插件（GUI 插件页关→开）后可用；查询已自动改走浏览器直连。'))
+              : null,
+            h('div', { key: 'sep1', className: 'mf-menu__sep', 'aria-hidden': 'true' }),
+            sect(2, '数据'),
+            item(20, '面板自动刷新', prefs.autoRefresh ? '每 60 秒 · 开' : '每 60 秒 · 关',
               () => setPref('autoRefresh', !prefs.autoRefresh),
               { keepOpen: true, title: '面板打开时每 60 秒静默重读本机状态与云端汇总；不触发云端同步' }),
-            item(11, '自动同步云端', prefs.autoCloud ? '每 10 分钟 · 开' : '每 10 分钟 · 关',
+            item(21, '自动同步云端', prefs.autoCloud ? '每 10 分钟 · 开' : '每 10 分钟 · 关',
               () => setPref('autoCloud', !prefs.autoCloud),
               { keepOpen: true, title: '面板打开时每 10 分钟自动跑一次云端增量同步（会写云端缓存）' }),
-            item(12, '自动检查插件更新',
+            h('div', { key: 'sep2', className: 'mf-menu__sep', 'aria-hidden': 'true' }),
+            sect(3, '自动'),
+            item(30, '自动检查插件更新',
               prefs.pluginCheck ? '每 12 小时 · 开' : '只手动 · 关',
               () => setPref('pluginCheck', !prefs.pluginCheck),
               { keepOpen: true, title: '每 12 小时查一次 GitHub 最新 Release；只查询，不安装' }),
-            item(13, '自动安装插件更新',
+            item(31, '自动安装插件更新',
               prefs.pluginAuto ? 'git 快进 · 开' : '只提示 · 关',
               () => setPref('pluginAuto', !prefs.pluginAuto),
               { keepOpen: true, title: '开启后发现有新版会自动 git pull --ff-only 安装（仅 git 安装方式有效），装完需重载插件' }),
-            h('div', { className: 'mf-menu__note' },
-              '数据开关关掉后只有点「同步」「云端全量」「刷新」才会更新；插件更新关闭自动安装时只在菜单里提示。设置存在本机浏览器里，刷新页面保留。'),
+            h('div', { key: 'menu-note', className: 'mf-menu__note' },
+              '数据开关关掉后只有点「同步」「云端全量」「刷新」才会更新。插件更新的查询走三条通道（API → Release 跳转 → raw 清单），失败不影响数据功能。设置存在本机浏览器，刷新页面保留。'),
           ]
           : [
             item(0, busy === 'sync' ? '同步中…' : '同步',
@@ -2764,7 +2932,7 @@ const [scrolled, setScrolled] = useState(0)      // 面板正文已滚动距离�
               { busy: busy === 'cloudsync', title: '从 hlth.io.mi.com 增量拉取全部运动 + 睡眠 + 心率 + 步数，首次稍慢、之后通常 10 秒内，不扫码' }),
             item(2, open ? '收起面板' : '详情', open ? '已打开' : '打开', () => { if (open) closePanel(); else setOpen(true) },
               { title: '打开数据面板：会话状态、云端汇总、记录表、一致性校验' }),
-            h('div', { className: 'mf-menu__sep', 'aria-hidden': 'true' }),
+            h('div', { key: 'sep3', className: 'mf-menu__sep', 'aria-hidden': 'true' }),
             cloud && cloud.logged_in
               ? item(3, '换账号 / 重新登录', '已登录 ' + cloud.user_id, () => { setOpen(true); setLoginOpen(true) },
                   { title: '手机号 + 密码登录（换人指导时用），或清除本机登录态' })
@@ -2787,9 +2955,9 @@ const [scrolled, setScrolled] = useState(0)      // 面板正文已滚动距离�
                 : upd.data
                   ? (upd.data.ok
                     ? (upd.data.updateAvailable
-                      ? 'v' + upd.data.current + ' → v' + upd.data.latest
-                      : 'v' + (upd.data.current || '?') + ' · 已最新')
-                    : '检查失败')
+                      ? 'v' + (upd.data.current || scopeVersion || '?') + ' → v' + upd.data.latest
+                      : 'v' + (scopeVersion || upd.data.current || '?') + ' · 已最新')
+                    : (upd.hostOutdated ? '查不到 · 点此重试' : '检查失败'))
                   : '点此检查',
               async () => {
                 const known = upd.data && upd.data.ok && !upd.data.updateAvailable ? upd.data : null

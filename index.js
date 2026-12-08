@@ -535,6 +535,7 @@ export function scopeView(sessionId = '') {
   return {
     ok: true,
     version: pluginVersion(),
+    repo: REPO,
     home: HOME,
     workspace: scoped ? WORKSPACE : null,
     scope: scoped ? 'workspace' : 'global',
