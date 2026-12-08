@@ -851,9 +851,11 @@ window.__ModuleLoader__.load({
         border: 1px solid var(--mf-border);
         border-radius: 999px;
         cursor: pointer; user-select: none; white-space: nowrap;
-        transition: background 120ms ease, border-color 120ms ease, color 120ms ease;
+        transition: background 140ms ease, border-color 140ms ease, color 140ms ease, transform 120ms ease;
+        transform: translateY(0);
       }
       .mf-chip:hover { background: var(--mf-hover); border-color: var(--mf-border-strong); color: var(--mf-text); }
+      .mf-chip:active { transform: translateY(1px); }
       .mf-chip[aria-expanded="true"] { background: var(--mf-hover); border-color: var(--mf-border-strong); color: var(--mf-text); }
       .mf-chip__name { color: var(--mf-text); font-weight: 550; }
       .mf-chip__meta { color: var(--mf-text-2); }
@@ -872,9 +874,16 @@ window.__ModuleLoader__.load({
         background: var(--mf-surface); color: var(--mf-text);
         border: 1px solid var(--mf-border-strong); border-radius: var(--mf-r-lg);
         box-shadow: var(--mf-shadow);
-        animation: mf-pop 120ms ease-out;
+        transform-origin: var(--mf-menu-origin, bottom center);
+        will-change: opacity, transform;
+        animation: mf-pop 170ms cubic-bezier(.22, 1, .36, 1);
       }
-      @keyframes mf-pop { from { opacity: 0; transform: translateY(6px) scale(.985); } to { opacity: 1; transform: none; } }
+      /* 关键：动画不能把锚点位移（上方展开时的 translateY(-100%)）冲掉，
+         否则前 170ms 会先跳到错误位置再弹回来，看起来就是「僵硬/跳一下」 */
+      @keyframes mf-pop {
+        from { opacity: 0; transform: translateY(calc(var(--mf-menu-y, 0px) + 8px)) scale(.97); }
+        to   { opacity: 1; transform: translateY(var(--mf-menu-y, 0px)) scale(1); }
+      }
       .mf-menu__head { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
       .mf-menu__x {
         width: 22px; height: 22px; flex: none; display: grid; place-items: center;
@@ -907,8 +916,7 @@ window.__ModuleLoader__.load({
       .mf-scrim {
         /* 从标题栏下方开始铺，别把窗口按钮一起盖住（那排按钮要能点） */
         position: fixed; inset: 52px 0 0; z-index: 59;
-        background: color-mix(in srgb, #05070c 34%, transparent);
-        backdrop-filter: blur(1.5px);
+        background: color-mix(in srgb, #05070c 18%, transparent);
         animation: mf-fade 140ms ease-out;
       }
       @keyframes mf-fade { from { opacity: 0; } to { opacity: 1; } }
@@ -919,7 +927,7 @@ window.__ModuleLoader__.load({
         display: flex; flex-direction: column; overflow: hidden;
         background: var(--mf-surface); color: var(--mf-text);
         border: 1px solid var(--mf-border-strong);
-        border-radius: 14px; box-shadow: 0 18px 50px color-mix(in srgb, #05070c 46%, transparent);
+        border-radius: 14px; box-shadow: 0 6px 18px color-mix(in srgb, #05070c 26%, transparent);
         z-index: 60; font-size: var(--mf-fs-3);
         animation: mf-slide-in 200ms cubic-bezier(.2, .8, .2, 1);
       }
@@ -2104,7 +2112,12 @@ const [scrolled, setScrolled] = useState(0)      // 面板正文已滚动距离�
         'data-mifit-portal': createPortal ? 'body' : 'inline',
         onKeyDown: onMenuKey,
         className: 'mf-menu',
-        style: { left: pos.left, top: pos.top, transform: pos.below ? 'none' : 'translateY(-100%)' },
+        style: {
+          left: pos.left, top: pos.top,
+          transform: 'translateY(var(--mf-menu-y))',
+          '--mf-menu-y': pos.below ? '0px' : '-100%',
+          '--mf-menu-origin': pos.below ? 'top center' : 'bottom center',
+        },
       },
         h('div', { className: 'mf-menu__head' },
           h('div', { className: 'mf-menu__label', 'aria-hidden': 'true' }, '数据'),
@@ -2452,7 +2465,7 @@ const [scrolled, setScrolled] = useState(0)      // 面板正文已滚动距离�
             h('div', { className: 'mf-panel__title' },
               h('div', { className: 'mf-panel__name' },
                 h('strong', null, '小米运动健康'),
-                h('span', { className: 'mf-panel__ver', title: '插件版本（页面若没刷新，这里还是旧版本号）' }, 'v1.3.7'),
+                h('span', { className: 'mf-panel__ver', title: '插件版本（页面若没刷新，这里还是旧版本号）' }, 'v1.3.8'),
               ),
               h('span', { className: 'mf-panel__sub' },
                 (online ? '本机镜像已连接' : '本机镜像未连接')

@@ -2,6 +2,15 @@
 
 遵循 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/) 与[语义化版本](https://semver.org/lang/zh-CN/)。
 
+## [1.3.8] — 2026-12-08
+
+### 修复
+- **点胶囊弹出菜单「僵硬/跳一下」**：`@keyframes mf-pop` 原来把 `transform` 收到 `none`，直接盖掉了菜单上方展开所需的 `translateY(-100%)` —— 前 120ms 菜单先掉到胶囊下方再弹回，看起来就是硬跳。现在锚点位移走 CSS 变量（`--mf-menu-y`），动画从 `锚点 + 8px` 滑到位，缓动换成 `cubic-bezier(.22,1,.36,1)`（170ms），并从胶囊一侧展开（`transform-origin` 跟随上下方向）。
+- **打开详情后旁边发虚**：遮罩原来的 `backdrop-filter: blur(1.5px)` 把整个界面糊掉，去掉；压暗从 34% 降到 18%，面板投影从 `0 18px 50px 46%` 收到 `0 6px 18px 26%`，不再在面板四周形成一圈「雾」。
+
+### 变更
+- 胶囊按下有 1px 下沉反馈（`:active`），展开箭头旋转更顺。
+
 ## [1.3.7] — 2026-12-08
 
 ### 修复
