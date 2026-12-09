@@ -1403,13 +1403,14 @@ function kmProfileModel(gps, opts) {
         border-radius: 0 0 0 2px; opacity: .55; transition: opacity .15s ease;
       }
       .mf-panel__grip.is-sw:hover::after { opacity: 1; }
-      .mf-panel.is-resizing {
+      /* contain 常驻：拖拽前后不切换，避免松手那一帧重新布局整页 */
+      .mf-panel { contain: layout; }
+      .mf-panel.is-resizing, .mf-panel.is-settling {
         animation: none; user-select: none;
-        /* 拖宽度时只有这块要重排：把布局影响限制在面板内部，并把尺寸提升到合成层，
-           否则下游几十行表格每帧都参与重排，手感会「跳」。paint 不收缩，避免裁掉圆角阴影。 */
-        contain: layout; will-change: width, height;
+        will-change: width, height; transition: none !important;
       }
-      .mf-panel.is-resizing .mf-panel__body { overflow-anchor: none; }
+      .mf-panel.is-resizing { contain: layout; }
+      .mf-panel__body { overflow-anchor: none; }
       .mf-panel.is-resizing * { cursor: inherit !important; }
       .mf-panel__ident { display: flex; align-items: center; gap: 9px; min-width: 0; }
       .mf-panel__mark {
@@ -2091,15 +2092,25 @@ function kmProfileModel(gps, opts) {
           window.removeEventListener('pointerup', d.onUp, true)
           window.removeEventListener('pointercancel', d.onUp, true)
         } catch (e) { /* 忽略 */ }
-        if (d.el) {
-          d.el.classList.remove('is-resizing')
-          // 松手时把最后一帧的值落成 DOM 尺寸，避免 rAF 被取消后停在旧值
-          applyPanelSize(d.el, panelSizeRef.current)
-        }
-        // 松手时才对齐 state：此时宽度已是最终值，React 这次重渲染不会再产生位移
+        // 顺序很重要：① 先把最终尺寸落成 DOM；② 再提交 state；③ 撤拖拽光标；
+        // ④ will-change 留到下一帧之后再撤。之前三步全在同一帧里做，浏览器要在同一帧
+        //    里「丢合成层 + 重排 + 重渲染」，松手就会闪一下。
         const finalSize = { w: panelSizeRef.current.w, h: panelSizeRef.current.h }
+        const el = d.el
+        if (el) {
+          applyPanelSize(el, finalSize)
+          el.classList.remove('is-resizing')
+          el.classList.add('is-settling')
+        }
         setPanelSize(finalSize)
         try { localStorage.setItem('mifit.panelSize', JSON.stringify(finalSize)) } catch (e) { /* 隐私模式 */ }
+        if (el) {
+          const drop = () => { try { el.classList.remove('is-settling') } catch (e) { /* 已卸载 */ } }
+          requestAnimationFrame(() => requestAnimationFrame(() => {
+            // 期间又开了一次拖拽就别撤，交给下一次松手收尾
+            setTimeout(() => { if (!panelDrag.current) drop() }, 120)
+          }))
+        }
       }
       const moveResize = moveResizeCore
       const endResize = endResizeCore

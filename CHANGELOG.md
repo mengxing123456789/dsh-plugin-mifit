@@ -2,6 +2,20 @@
 
 遵循 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/) 与[语义化版本](https://semver.org/lang/zh-CN/)。
 
+## [1.7.3] - 2026-12-09
+
+### Fixed — 松手那一瞬间的闪
+
+- 病根：`is-resizing` 类在 `pointerup` 的同一帧被摘掉，浏览器要在同一帧里「丢掉合成层 + 重新布局 + 提交一次 React 重渲染」，画面就会闪一下——左右两条边都触发，因为都走同一个收尾函数。
+- 现在把收尾拆成四步、跨两帧：① 最终尺寸先写进 DOM；② 再提交 `setPanelSize`；③ 撤 `is-resizing`（只恢复光标）；④ `will-change` 留到两帧之后再撤（`is-settling`）。
+- `contain: layout` 与 `overflow-anchor: none` 改为常驻，拖拽前后不再切换，避免收尾时整页重新布局。
+- `test_panel.mjs` 加 5 条回归：松手瞬间必须已撤光标、仍保留合成层、宽度等于落盘值、两帧后撤层、撤层不改尺寸。
+
+### Changed — 仓库里不留个人痕迹
+
+- 文档示例里的本机绝对路径统一成 `<workspace>` / `python`；渲染脚本的依赖目录改读 `MIFIT_TEST_DEPS`。
+- 测试桩里的账号 ID 一律用占位值；输入框占位示例手机号改成 `138…` 段。
+- 历史提交的 author/committer 统一改为 noreply 身份。
 ## [1.7.2] - 2026-12-09
 
 ### Changed — 拖拽不再闪、同步少等一半

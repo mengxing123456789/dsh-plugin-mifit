@@ -11,7 +11,7 @@ import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 
 const here = path.dirname(fileURLToPath(import.meta.url))
-const req = createRequire('<home>/.dsh/profiles/desktop/node_modules/')
+const req = createRequire((process.env.MIFIT_TEST_DEPS || './node_modules/'))
 const React = req('react')
 
 const BASE = 'http://127.0.0.1:8788'

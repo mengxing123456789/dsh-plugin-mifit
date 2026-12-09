@@ -8,7 +8,7 @@ import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 
 const here = path.dirname(fileURLToPath(import.meta.url))
-const nm = '<home>/.dsh/profiles/desktop/node_modules'
+const nm = process.env.MIFIT_TEST_DEPS || './node_modules'
 const req = createRequire(nm + '/')
 const React = req('react')
 

@@ -146,6 +146,27 @@ await sleep(120)
 const p2b = q('.mf-panel')
 check('左边缘拖 40 → 宽 628，高不变 692', p2b.style.width === '628px' && p2b.style.height === '692px', p2b.style.width + ' / ' + p2b.style.height)
 
+// 松手不闪：撤 is-resizing 与撤 will-change 必须分帧，且整个过程尺寸不得变
+{
+  const q = (sel) => document.querySelector(sel)
+  const el0 = q('.mf-panel')
+  const before = el0 ? el0.style.width : ''
+  const wg2 = q('.mf-panel__grip.is-w')
+  fire(wg2, 'pointerdown', 802, 300)
+  fire(wg2, 'pointermove', 772, 300)
+  const elUp = q('.mf-panel')
+  fire(wg2, 'pointerup', 772, 300)
+  const elNow = q('.mf-panel')
+  check('松手瞬间撤掉 is-resizing（光标恢复）', !elNow.classList.contains('is-resizing'), elNow.className)
+  check('松手瞬间保留合成层 is-settling', elNow.classList.contains('is-settling'), elNow.className)
+  const savedW = (() => { try { return JSON.parse(localStorage.getItem('mifit.panelSize')).w } catch (e) { return null } })()
+  check('松手瞬间宽度已是最终值（= 落盘的 w）', !!elNow.style.width && parseFloat(elNow.style.width) === savedW, elNow.style.width + ' vs ' + savedW)
+  const wAtUp = elNow.style.width
+  await sleep(260)
+  check('两帧后撤掉 is-settling', !elNow.classList.contains('is-settling'), elNow.className)
+  check('撤合成层不改变尺寸', elNow.style.width === wAtUp, elNow.style.width + ' vs ' + wAtUp)
+}
+
 // 双击左下角恢复默认
 const sw2 = q('.mf-panel__grip.is-sw')
 sw2.dispatchEvent(new w.MouseEvent('dblclick', { bubbles: true }))
