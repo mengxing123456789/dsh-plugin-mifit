@@ -228,6 +228,16 @@ window.__ModuleLoader__.load({
       return n === null ? '—' : n.toFixed(2) + ' km'
     }
 
+    // 表格里的日期：今年只显示 MM-DD（列窄也能读全），跨年才补两位年号；完整日期放 title。
+    function fmtDayShort(iso) {
+      const s = String(iso || '')
+      if (s.length < 10) return s || '—'
+      const y = s.slice(0, 4)
+      const md = s.slice(5, 10)
+      const nowY = String(new Date().getFullYear())
+      return y === nowY ? md : y.slice(2) + '/' + md
+    }
+
     function fmtDur(v) {
       const s = secsOf(v)
       if (s === null) return '—'
@@ -1235,9 +1245,23 @@ function kmProfileModel(gps, opts) {
       }
       .mf-panel__head {
         display: flex; align-items: center; gap: 10px; flex: none;
+        flex-wrap: wrap; row-gap: 6px;
         padding: 13px 12px 13px 16px;
         border-bottom: 1px solid var(--mf-border);
       }
+      /* 像桌面客户端一样可以拖边改大小：右边缘、下边缘、右下角三个热区 */
+      .mf-panel__grip { position: absolute; z-index: 4; touch-action: none; }
+      .mf-panel__grip.is-e { top: 14px; right: 0; bottom: 20px; width: 7px; cursor: ew-resize; }
+      .mf-panel__grip.is-s { left: 14px; right: 20px; bottom: 0; height: 7px; cursor: ns-resize; }
+      .mf-panel__grip.is-se { right: 0; bottom: 0; width: 20px; height: 20px; cursor: nwse-resize; }
+      .mf-panel__grip.is-se::after {
+        content: ''; position: absolute; right: 5px; bottom: 5px; width: 8px; height: 8px;
+        border-right: 1.5px solid var(--mf-dim); border-bottom: 1.5px solid var(--mf-dim);
+        border-radius: 0 0 2px 0; opacity: .55; transition: opacity .15s ease;
+      }
+      .mf-panel__grip.is-se:hover::after { opacity: 1; }
+      .mf-panel.is-resizing { animation: none; user-select: none; }
+      .mf-panel.is-resizing * { cursor: inherit !important; }
       .mf-panel__ident { display: flex; align-items: center; gap: 9px; min-width: 0; }
       .mf-panel__mark {
         width: 24px; height: 24px; flex: none; display: grid; place-items: center;
@@ -1809,6 +1833,8 @@ function kmProfileModel(gps, opts) {
       const [dayDate, setDayDate] = useState('')
       const [dayData, setDayData] = useState(null)
       const [dayErr, setDayErr] = useState('')
+      // 本机「最细」数据覆盖到哪（/cloud/finest）：区分「这天没心率」与「本机没补拉」
+      const [cov, setCov] = useState(null)
       const [dayLoading, setDayLoading] = useState(false)
       const [check, setCheck] = useState(null)
       const [tab, setTab] = useState('cloud')
@@ -1831,6 +1857,54 @@ function kmProfileModel(gps, opts) {
       const [typeFilter, setTypeFilter] = useState('all') // 'all' | 'run' | 'walk' | 'cycle' | 'other'
       const [sortDir, setSortDir] = useState('desc')
       const [visibleCount, setVisibleCount] = useState(60)
+      // 面板可拖拽缩放：宽高存 localStorage，拖右边缘/下边缘/右下角；高 0 = 撑满可用高度。
+      const [panelSize, setPanelSize] = useState(() => {
+        try {
+          const raw = JSON.parse(localStorage.getItem('mifit.panelSize') || 'null')
+          if (raw && isFinite(raw.w) && isFinite(raw.h)) {
+            return { w: Math.max(380, Math.min(960, Math.round(raw.w))), h: Math.max(0, Math.min(1600, Math.round(raw.h))) }
+          }
+        } catch (e) { /* 隐私模式下读不到就用默认 */ }
+        return { w: 468, h: 0 }
+      })
+      const panelSizeRef = useRef(panelSize)
+      const panelDrag = useRef(null)
+      const beginResize = (axis) => (ev) => {
+        if (ev.button !== 0) return
+        ev.preventDefault()
+        ev.stopPropagation()
+        const el = ev.currentTarget.closest('.mf-panel')
+        const rect = el ? el.getBoundingClientRect() : { width: panelSizeRef.current.w, height: window.innerHeight - 64 }
+        panelDrag.current = { axis, x0: ev.clientX, y0: ev.clientY, w0: rect.width, h0: rect.height }
+        try { ev.currentTarget.setPointerCapture(ev.pointerId) } catch (e) { /* 老浏览器 */ }
+        const panelEl = el
+        if (panelEl) panelEl.classList.add('is-resizing')
+      }
+      const moveResize = (ev) => {
+        const d = panelDrag.current
+        if (!d) return
+        const maxW = Math.max(380, Math.min(960, window.innerWidth - 40))
+        const maxH = Math.max(360, window.innerHeight - 72)
+        const next = { w: panelSizeRef.current.w, h: panelSizeRef.current.h }
+        if (d.axis !== 'y') next.w = Math.max(380, Math.min(maxW, Math.round(d.w0 + (ev.clientX - d.x0))))
+        if (d.axis !== 'x') next.h = Math.max(360, Math.min(maxH, Math.round(d.h0 + (ev.clientY - d.y0))))
+        panelSizeRef.current = next
+        setPanelSize(next)
+      }
+      const endResize = (ev) => {
+        if (!panelDrag.current) return
+        panelDrag.current = null
+        try { ev.currentTarget.releasePointerCapture(ev.pointerId) } catch (e) { /* 没捕获也没关系 */ }
+        const el = ev.currentTarget.closest('.mf-panel')
+        if (el) el.classList.remove('is-resizing')
+        try { localStorage.setItem('mifit.panelSize', JSON.stringify(panelSizeRef.current)) } catch (e) { /* 隐私模式 */ }
+      }
+      const resetPanelSize = () => {
+        const next = { w: 468, h: 0 }
+        panelSizeRef.current = next
+        setPanelSize(next)
+        try { localStorage.setItem('mifit.panelSize', JSON.stringify(next)) } catch (e) { /* 隐私模式 */ }
+      }
 const [scrolled, setScrolled] = useState(0)      // 面板正文已滚动距离，>120 时显示「回到顶部」
       const [detail, setDetail] = useState(null)
       // 本机镜像默认隐藏：App 只保存它自己记录过的课次，永远滞后于云端（现在只有 2 条），
@@ -2155,7 +2229,26 @@ const [scrolled, setScrolled] = useState(0)      // 面板正文已滚动距离�
           setDayErr(errMsg(e))
         }
         setDayLoading(false)
+        // 顺手取一次「本机最细数据补到哪天」：用来区分「真没数据」和「没补拉」。
+        get('/cloud/finest').then(setCov).catch(() => setCov(null))
       }, [])
+      const pullFinest = useCallback(async (days) => {
+        setBusy('补拉心率 ' + days + ' 天')
+        setBusyT0(Date.now())
+        try {
+          const out = await post('/cloud/finest', { days, only: 'heart_rate' })
+          if (out && out.ok) {
+            const c = out.coverage && out.coverage.heart_rate
+            setToast({ text: '补拉完成：' + (c && c.last_date ? '心率已到 ' + c.last_date : '已更新') + '（' + out.seconds + 's）', kind: 'ok', at: Date.now() })
+          } else {
+            setToast({ text: '补拉失败：' + ((out && (out.error || out.hint)) || '未知原因'), kind: 'err', at: Date.now() })
+          }
+        } catch (e) {
+          setToast({ text: '补拉失败：' + errMsg(e), kind: 'err', at: Date.now() })
+        }
+        setBusy('')
+        loadDay(dayDate)
+      }, [dayDate, loadDay])
 
       useEffect(() => {
         if (!open || !dayDate) return
@@ -3274,9 +3367,9 @@ const [scrolled, setScrolled] = useState(0)      // 面板正文已滚动距离�
                     }
                   },
                 },
-                  cell(h('span', null,
+                  cell(h('span', { title: r.date || '' },
                     h('span', { className: 'mf-caret' }, ico('chevronRight', 11)),
-                    r.date || '—')),
+                    fmtDayShort(r.date))),
                   cell(typeLabel(r.type), { title: r.type || '' }),
                   numCell(fmtKm(r.distance_km)),
                   numCell(fmtDur(r.duration_s)),
@@ -3318,7 +3411,17 @@ const [scrolled, setScrolled] = useState(0)      // 面板正文已滚动距离�
         'aria-modal': 'true',
         'aria-label': '小米运动健康 数据面板',
         className: 'mf-panel',
+        // 只认宽；高度为 0 时保持「撑满可用高度」的老行为，拖过底边才固定高度。
+        style: {
+          width: panelSize.w,
+          height: panelSize.h ? panelSize.h : undefined,
+          maxWidth: 'calc(100vw - 24px)',
+          maxHeight: 'calc(100vh - 64px)',
+        },
       },
+        h('div', { className: 'mf-panel__grip is-e', onPointerDown: beginResize('x'), onPointerMove: moveResize, onPointerUp: endResize, onPointerCancel: endResize, title: '拖动调整宽度' }),
+        h('div', { className: 'mf-panel__grip is-s', onPointerDown: beginResize('y'), onPointerMove: moveResize, onPointerUp: endResize, onPointerCancel: endResize, title: '拖动调整高度' }),
+        h('div', { className: 'mf-panel__grip is-se', onPointerDown: beginResize('both'), onPointerMove: moveResize, onPointerUp: endResize, onPointerCancel: endResize, title: '拖动调整宽高（双击恢复默认）', onDoubleClick: resetPanelSize }),
         // 头部常驻：无论滚到哪，✕ 与标题都在原处（固定在面板顶部，不随内容滚动）。
         h('div', { className: 'mf-panel__head' },
           h('div', { className: 'mf-panel__ident' },
@@ -3657,7 +3760,11 @@ const [scrolled, setScrolled] = useState(0)      // 面板正文已滚动距离�
                   minLabel: '最小 ' + Math.round(hrCfg.min) + ' bpm',
                   aria: '当天心率曲线，最大 ' + Math.round(hrCfg.max) + '，最小 ' + Math.round(hrCfg.min) + ' bpm',
                 })) : h('div', { style: { color: C.dim, marginBottom: 8 } },
-                '这一天没有心率点（手环没戴或没同步）。'),
+                (!hrCfg && cov && cov.heart_rate && cov.heart_rate.last_date && dayDate && cov.heart_rate.last_date < dayDate)
+                  ? h('span', null,
+                    '本机逐分钟心率只补到 ' + cov.heart_rate.last_date + '，这天还没拉过。',
+                    h('span', { style: { marginLeft: 6 } }, btn('补拉最近 14 天', () => pullFinest(14), { title: 'POST /cloud/finest：从云端补 1 分钟心率，不动手环数据' })))
+                  : '这一天没有心率点（手环没戴或没同步）。'),
 
               tl ? h('div', { style: { marginBottom: 8 } },
                 h('div', { style: { color: C.dim, fontSize: 'var(--mf-fs-2)', marginBottom: 3 }, title: '按真实钟点定位；一天可能有多个 session（含午睡）' },

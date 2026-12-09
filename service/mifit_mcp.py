@@ -45,6 +45,7 @@ import csv
 import json
 import os
 import re
+import subprocess
 import sys
 import tempfile
 import threading
@@ -1877,6 +1878,68 @@ def _hr_by_day():
     return byday
 
 
+def finest_coverage():
+    """本机「最细」数据覆盖到哪一天。
+
+    GET /cloud/finest
+    用来区分两种情况：「这天真的没有心率」还是「本机没补拉」。后者在面板上不该
+    显示成「手环没戴或没同步」。
+    """
+    fine = _fine_dir()
+    p = os.path.join(fine, "heart_rate_1min.csv")
+    out = {"ok": True, "dir": fine, "heart_rate": {"exists": os.path.exists(p)}}
+    if os.path.exists(p):
+        st = os.stat(p)
+        byday = _hr_by_day()
+        days = sorted(byday.keys())
+        out["heart_rate"].update({
+            "first_date": days[0] if days else None,
+            "last_date": days[-1] if days else None,
+            "days": len(days),
+            "points": sum(len(v) for v in byday.values()),
+            "mtime": int(st.st_mtime),
+            "stale_hours": round((time.time() - st.st_mtime) / 3600.0, 1),
+        })
+    return out
+
+
+def cloud_finest_pull(days=14, only="heart_rate"):
+    """补拉云端最细数据（默认最近 14 天 1 分钟心率）。
+
+    POST /cloud/finest  {"days": 14, "only": "heart_rate"}
+    """
+    try:
+        days = max(1, min(366, int(days or 14)))
+    except (TypeError, ValueError):
+        days = 14
+    only = (only or "heart_rate").strip() or "heart_rate"
+    script = os.path.join(os.path.dirname(os.path.abspath(__file__)), "pull_finest.py")
+    if not os.path.exists(script):
+        raise ServiceError(500, "找不到 pull_finest.py：%s" % script,
+                           "确认 scripts/ 目录里有 pull_finest.py", "missing_script")
+    cmd = [sys.executable, "-X", "utf8", script, "--only", only, "--minute-days", str(days)]
+    t0 = time.time()
+    try:
+        p = subprocess.run(cmd, capture_output=True, text=True, encoding="utf-8",
+                           errors="replace", timeout=900)
+    except subprocess.TimeoutExpired:
+        raise ServiceError(504, "补拉超时（>15 分钟）", "云端限速或网络慢，稍后再试", "timeout")
+    text = ((p.stdout or "") + "\n" + (p.stderr or "")).strip()
+    tail = [ln for ln in text.splitlines() if ln.strip()][-6:]
+    out = {
+        "ok": p.returncode == 0,
+        "exit": p.returncode,
+        "seconds": round(time.time() - t0, 1),
+        "days": days,
+        "only": only,
+        "tail": tail,
+        "coverage": finest_coverage(),
+    }
+    if p.returncode != 0:
+        out["error"] = text[-400:] or ("pull_finest 退出码 %s" % p.returncode)
+    return out
+
+
 def cloud_hr(q):
     """某天（或最近 N 天）的 1 分钟心率序列。
 
@@ -2292,9 +2355,9 @@ def serve_http(port, host="127.0.0.1"):
 
     get_paths = ["/health", "/activities", "/activity", "/series", "/summary", "/tools",
                  "/cloud/status", "/cloud/summary", "/cloud/latest", "/cloud/check", "/cloud/captcha",
-                 "/cloud/hr", "/cloud/sleep", "/cloud/day"]
+                 "/cloud/hr", "/cloud/sleep", "/cloud/day", "/cloud/finest"]
     post_paths = ["/refresh", "/cloud/refresh", "/cloud/sync", "/cloud/login", "/cloud/logout",
-                  "/cloud/sms/start", "/cloud/sms/verify"]
+                  "/cloud/sms/start", "/cloud/sms/verify", "/cloud/finest"]
 
     class H(BaseHTTPRequestHandler):
         def _send(self, code, obj):
@@ -2384,6 +2447,8 @@ def serve_http(port, host="127.0.0.1"):
                     return cloud_sleep_night(q)
                 if u.path == "/cloud/day":
                     return cloud_day(q)
+                if u.path == "/cloud/finest":
+                    return finest_coverage()
                 if u.path == "/cloud/gps":
                     return gps_coverage()
                 raise ServiceError(404, "没有这个接口：%s" % u.path,
@@ -2421,6 +2486,8 @@ def serve_http(port, host="127.0.0.1"):
                     return cloud_refresh()
                 if p == "/cloud/sync":
                     return cloud_sync()
+                if p == "/cloud/finest":
+                    return cloud_finest_pull(body.get("days") or 14, body.get("only") or "heart_rate")
                 return tool_refresh({})
             return self._run(run)
 

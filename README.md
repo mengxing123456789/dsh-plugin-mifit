@@ -284,6 +284,8 @@ dsh-plugin-mifit/
 | POST | `/cloud/login` / `/cloud/logout` | 本机服务 | 扫码登录 / 清除登录态 |
 | POST | `/cloud/sms/start` / `/cloud/sms/verify` | 本机服务 | 短信登录两步 |
 | GET | `/cloud/check` | 本机服务 | 本机逐秒均值 × 云端聚合值对照 |
+| GET | `/cloud/finest` | 本机服务 | 本机「最细」数据补到哪天：`heart_rate.first_date/last_date/days/points/stale_hours` |
+| POST | `/cloud/finest` | 本机服务 | 补拉最近 N 天 1 分钟心率（`{"days":14}`），返回 `seconds` / `tail` / `coverage` |
 
 返回字段与错误码见 [`docs/API.md`](./docs/API.md)。
 
@@ -338,6 +340,7 @@ npm run check     # 只做语法检查
 | 同步报 401 且续期失败 | `passToken` 也过期了 | 菜单里「换账号 / 重新登录」 |
 | 本机 MP3 被下载管理器抢走 | 浏览器接管了回环请求 | 把 `127.0.0.1` 加进下载管理器的例外列表 |
 | 服务接口能用，但界面里没有胶囊 | profile 里的安装名与 `package.json` 的 `name` 不一致（DSH 按**包名**定位客户端 bundle，对不上就静默跳过，不报错） | 两边统一成同一个名字（例如都叫 `dsh-plugin-mifit`），插件的 `cordis.patch.yml` 里 `name:` 也同步，然后重启 DSH |
+| 某天开始「这一天没有心率点」 | 本机 `cloud_finest/heart_rate_1min.csv` 停更，不是手环没戴 | 面板里点「补拉最近 14 天」，或 `curl -X POST http://127.0.0.1:8788/cloud/finest -d '{"days":14}'`；覆盖范围看 `GET /cloud/finest` |
 | 改了 `client.js` 界面没变化 | 客户端 bundle 在启动时合成 | 先刷新页面；仍无变化就重启 DSH |
 | 插件在插件列表可见、后端路由正常，前端就是不渲染 | 同上（包名 / bundle 行名不一致），控制台不会报错 | 见上一条 |
 
