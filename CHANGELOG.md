@@ -2,6 +2,25 @@
 
 遵循 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/) 与[语义化版本](https://semver.org/lang/zh-CN/)。
 
+## [1.7.2] - 2026-12-09
+
+### Changed — 拖拽不再闪、同步少等一半
+
+- 面板改尺寸：拖动期间只写目标节点的 inline style，并用 **requestAnimationFrame 合并**一帧内的多次 pointermove；松手才提交 React state 与 `localStorage`。左边缘 / 下边缘 / 左下角三个热区都走同一条路径。
+- 指针移出 7px 热区后不再「卡住再跳」：`pointermove/up/cancel` 同时挂到 window（捕获阶段），配合 `setPointerCapture` 双保险。
+- 拖动中给面板加 `contain: layout` 与 `will-change: width, height`，几十行表格不再每帧参与外层重排。
+- 同步链路：13 个云端 key 改为并发拉取（raw 7.9 s → 2.2 s）；三步（daily/raw/sport）由并行改**串行**——同一 token 并发会被服务端排队，实测并行 11.4 s、串行 7.4 s；端到端 `/cloud/sync` 17.1 s → **9.4 s**。
+- 服务脚本修掉 `HOMEDIR` 回落到 `os.getcwd()` 的隐患：从 `service/` 直接跑会在插件目录造出平行的数据树，现统一要求 `MIFIT_HOME`，并已删除该影子目录。
+
+### Added — 训练负荷的「体能与疲劳」
+
+- 训练卡新增 **84 天体能与疲劳曲线**：按公开的 impulse-response（Banister）口径逐日递推，CTL 时间常数 42 天、ATL 7 天、Form = CTL − ATL；实线体能、虚线疲劳，四枚标签给出当前值与否决式结论（偏轻松 / 适合训练 / 疲劳偏高 / 该减量）。口径与「不是官方参数」的说明写在 tooltip 与代码注释里。
+- 四列 KPI 的副标题改为两行截断，`4 周均 198 · 上周 161` 这类信息不再被切成 `4 周均 198 · 上…`。
+
+### Tests
+
+- 共 **253** 条：新增体能/疲劳 7 条（序列长度、ATL/CTL 收敛关系、Form 恒等、曲线非直线、虚线存在、样本不足不出图）。
+
 ## [1.7.1] - 2026-12-09
 
 ### Fixed — 「补拉心率」不再傻等两分钟

@@ -168,6 +168,30 @@ check('EF 卡渲染数值、涨跌与样本量', efHtml.includes('效率因子 E
   && efHtml.includes('+4.2%') && efHtml.includes('样本 7 次'))
 check('EF 卡样本不足时返回 null', comps.EfCard({ eff: { ok: false } }) === null)
 
+/* ---- 体能与疲劳（Strava Fitness & Freshness 口径：CTL 42 天 / ATL 7 天）---- */
+const fitActs = []
+for (let i = 0; i < 84; i++) {
+  const d = new Date(Date.parse('2026-12-09T00:00:00Z') - i * 86400000).toISOString().slice(0, 10)
+  if (i % 7 !== 6) fitActs.push({ date: d, distance_km: 6, duration_s: 2100, train_load: 40 })
+}
+const trFit = pure.trainingModel(fitActs, { today: '2026-12-09' })
+check('训练模型带出体能/疲劳序列', !!(trFit.fit && trFit.fit.ctl.length === 84 && trFit.fit.atl.length === 84),
+  trFit.fit ? trFit.fit.ctl.length + '/' + trFit.fit.atl.length : 'no fit')
+check('稳态下疲劳高于体能（ATL 7 天收敛更快）', trFit.fit.atlNow > trFit.fit.ctlNow,
+  trFit.fit.ctlNow.toFixed(1) + ' vs ' + trFit.fit.atlNow.toFixed(1))
+check('两条曲线都朝日均负荷 40 收敛', trFit.fit.ctlNow > 20 && trFit.fit.ctlNow < 40
+  && trFit.fit.atlNow > 25 && trFit.fit.atlNow <= 41, trFit.fit.ctlNow.toFixed(1) + ' / ' + trFit.fit.atlNow.toFixed(1))
+check('状态 = 体能 − 疲劳', Math.abs(trFit.fit.form - (trFit.fit.ctlNow - trFit.fit.atlNow)) < 1e-9,
+  trFit.fit.form.toFixed(1))
+check('体能曲线是缓升的（不是一条直线）', trFit.fit.ctl[0] < trFit.fit.ctl[83] - 1,
+  trFit.fit.ctl[0].toFixed(1) + ' → ' + trFit.fit.ctl[83].toFixed(1))
+const fitHtml = renderToStaticMarkup(pure.dualTrend(trFit.fit.ctl, trFit.fit.atl, { aria: 'x' }))
+check('双曲线渲染出两条 polyline', (fitHtml.match(/<polyline/g) || []).length === 2)
+check('疲劳那条是虚线（stroke-dasharray）', fitHtml.includes('stroke-dasharray'))
+check('序列不足两个月时不出图', pure.dualTrend([1], [1]) === null)
+const fmt = pure.fmtDur(90)
+check('fmtDur 仍然可用', fmt === '1:30', fmt)
+
 const failed = results.filter((r) => !r[1])
 console.log('\n' + (failed.length ? 'FAILED ' + failed.map((r) => r[0]).join(' / ') : 'ALL PASS (' + results.length + ')'))
 process.exit(failed.length ? 2 : 0)

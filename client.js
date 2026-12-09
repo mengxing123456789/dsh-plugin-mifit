@@ -797,8 +797,40 @@ function trainingModel(acts, opts) {
     year: { km: sum(inYear, (a) => a.distance_km), n: inYear.length },
   }
 
+  // 体能与疲劳：按天把训练负荷做指数衰减（Strava 的 Fitness & Freshness 用同一套口径）。
+  // CTL 时间常数 42 天 = 长期体能，ATL 7 天 = 短期疲劳，两者之差即「状态」；
+  // 逐日递推而不是取平均，才会像曲线那样缓升缓降。
+  const fitDays = 84
+  const loadByDay = {}
+  list.forEach((a) => {
+    const d = Number(a.train_load) || 0
+    loadByDay[a.date] = (loadByDay[a.date] || 0) + d
+  })
+  const dayKey = (i) => new Date(Date.parse(today + 'T00:00:00Z') - i * 86400000).toISOString().slice(0, 10)
+  let ctlRun = 0
+  let atlRun = 0
+  const ctlArr = []
+  const atlArr = []
+  for (let i = fitDays - 1; i >= 0; i--) {
+    const d = loadByDay[dayKey(i)] || 0
+    ctlRun += (d - ctlRun) / 42
+    atlRun += (d - atlRun) / 7
+    ctlArr.push(ctlRun)
+    atlArr.push(atlRun)
+  }
+  const form = ctlRun - atlRun
+  const fit = {
+    ctl: ctlArr,
+    atl: atlArr,
+    ctlNow: ctlRun,
+    atlNow: atlRun,
+    form,
+    label: form > 20 ? '状态偏轻松' : form > -10 ? '适合训练' : form > -30 ? '疲劳偏高' : '该减量了',
+  }
+
   return {
     ok: list.length > 0,
+    fit,
     weeks,
     totals,
     race,
@@ -818,6 +850,116 @@ function trainingModel(acts, opts) {
     target,
     flags,
   }
+}
+
+/* 体能/疲劳双曲线：两条指数衰减（42 天 / 7 天）画在同一张 56px 高的折线图上。
+   实线是体能（CTL），虚线是疲劳（ATL）；疲劳线冲到体能线之上，通常意味着最近加量偏快。 */
+function dualTrend(ctl, atl, opts) {
+  const o = opts || {}
+  const W = o.w || 320
+  const H = o.h || 56
+  const pad = 3
+  const a = Array.isArray(ctl) ? ctl : []
+  const b = Array.isArray(atl) ? atl : []
+  if (a.length < 2 || b.length < 2) return null
+  const all = a.concat(b)
+  const max = Math.max.apply(null, all.concat([1]))
+  const min = Math.min.apply(null, all.concat([0]))
+  const span = max - min || 1
+  const px = (i, n) => pad + (i / Math.max(1, n - 1)) * (W - pad * 2)
+  const py = (v) => H - pad - ((v - min) / span) * (H - pad * 2)
+  const poly = (arr) => arr.map((v, i) => px(i, arr.length).toFixed(1) + ',' + py(v).toFixed(1)).join(' ')
+  return h('svg', {
+    viewBox: '0 0 ' + W + ' ' + H,
+    width: W,
+    height: H,
+    role: 'img',
+    'aria-label': o.aria || '体能与疲劳曲线',
+    className: 'mf-trend',
+  },
+    h('polyline', { points: poly(b), fill: 'none', stroke: C.faint, strokeWidth: 1.4, strokeDasharray: '3 3' }),
+    h('polyline', { points: poly(a), fill: 'none', stroke: C.accentLine, strokeWidth: 2, strokeLinejoin: 'round' }))
+}
+
+/* 历史模型：近 12 周日历热力格 + 本周 vs 上周 + 个人最佳。
+   参考 Strava / Garmin Connect 的「活动日历 + 个人纪录」两块，口径写在每个 tooltip 里。 */
+function historyModel(acts, opts) {
+  const o = opts || {}
+  const now = o.today ? new Date(o.today) : new Date()
+  const today = o.today || new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate())).toISOString().slice(0, 10)
+  const list = (Array.isArray(acts) ? acts : []).filter((a) => a && a.date && dayIndex(a.date, today) !== null)
+
+  const byDay = {}
+  list.forEach((a) => {
+    const c = byDay[a.date] || (byDay[a.date] = { km: 0, load: 0, sec: 0, n: 0 })
+    c.km += Number(a.distance_km) || 0
+    c.load += Number(a.train_load) || 0
+    c.sec += Number(a.duration_s) || 0
+    c.n++
+  })
+
+  // 热力格：12 周 × 7 天，列=周（左旧右新），行=周一…周日
+  const weeks = 12
+  const todayDate = new Date(today + 'T00:00:00Z')
+  const dow = (todayDate.getUTCDay() + 6) % 7
+  const startMs = todayDate.getTime() - (dow + (weeks - 1) * 7) * 86400000
+  let maxLoad = 0
+  const heat = []
+  for (let w = 0; w < weeks; w++) {
+    const col = []
+    for (let d = 0; d < 7; d++) {
+      const iso = new Date(startMs + (w * 7 + d) * 86400000).toISOString().slice(0, 10)
+      const c = byDay[iso]
+      if (c) maxLoad = Math.max(maxLoad, c.load)
+      col.push({
+        date: iso,
+        load: c ? c.load : 0,
+        km: c ? c.km : 0,
+        sec: c ? c.sec : 0,
+        n: c ? c.n : 0,
+        today: iso === today,
+        future: iso > today,
+      })
+    }
+    heat.push(col)
+  }
+  heat.forEach((col) => col.forEach((c) => {
+    c.level = !c.load ? 0 : Math.min(4, Math.max(1, Math.ceil((c.load / (maxLoad || 1)) * 4)))
+  }))
+
+  // 本周 vs 上周：和 trainingModel 一样用 7 天滑窗，避免「周一起算」的歧义
+  const win = (from, to) => list.filter((a) => { const k = dayIndex(a.date, today); return k >= from && k < to })
+  const agg = (arr) => ({
+    n: arr.length,
+    km: arr.reduce((s, a) => s + (Number(a.distance_km) || 0), 0),
+    sec: arr.reduce((s, a) => s + (Number(a.duration_s) || 0), 0),
+    load: arr.reduce((s, a) => s + (Number(a.train_load) || 0), 0),
+  })
+  const cmp = { now: agg(win(0, 7)), prev: agg(win(7, 14)) }
+
+  // 个人最佳（本地全部历史；不是分段纪录，tooltip 里写明）
+  const pb = []
+  const withDist = list.filter((a) => Number(a.distance_km) > 0)
+  if (withDist.length) {
+    const x = withDist.slice().sort((a, b) => Number(b.distance_km) - Number(a.distance_km))[0]
+    pb.push({ k: '最长距离', v: Number(x.distance_km).toFixed(2) + ' km', sub: x.date.slice(5) + ' · ' + Number(x.distance_km).toFixed(1) + ' km ' + fmtDur(x.duration_s) })
+  }
+  const withDur = list.filter((a) => Number(a.duration_s) > 0)
+  if (withDur.length) {
+    const x = withDur.slice().sort((a, b) => Number(b.duration_s) - Number(a.duration_s))[0]
+    pb.push({ k: '最长时长', v: fmtDur(x.duration_s), sub: x.date.slice(5) + ' · ' + Number(x.distance_km || 0).toFixed(1) + ' km' })
+  }
+  const paceable = list.filter((a) => Number(a.distance_km) >= 5 && Number(a.duration_s) > 0)
+  if (paceable.length) {
+    const x = paceable.slice().sort((a, b) => (Number(a.duration_s) / Number(a.distance_km)) - (Number(b.duration_s) / Number(b.distance_km)))[0]
+    pb.push({ k: '最快配速', v: fmtDur(Number(x.duration_s) / Number(x.distance_km)) + '/km', sub: x.date.slice(5) + ' · ' + Number(x.distance_km).toFixed(1) + ' km（≥5 km）' })
+  }
+  const withLoad = list.filter((a) => Number(a.train_load) > 0)
+  if (withLoad.length) {
+    const x = withLoad.slice().sort((a, b) => Number(b.train_load) - Number(a.train_load))[0]
+    pb.push({ k: '单次负荷', v: String(Math.round(x.train_load)), sub: x.date.slice(5) + ' · ' + fmtDur(x.duration_s) })
+  }
+  return { ok: list.length > 0, heat, cmp, pb, today, maxLoad, weeks }
 }
 
 function fmtHours(sec) {
@@ -1249,18 +1391,25 @@ function kmProfileModel(gps, opts) {
         padding: 13px 12px 13px 16px;
         border-bottom: 1px solid var(--mf-border);
       }
-      /* 像桌面客户端一样可以拖边改大小：右边缘、下边缘、右下角三个热区 */
+      /* 像桌面客户端一样可以拖边改大小：面板贴右边，所以宽度热区放在【左边缘】；
+         下边缘改高度，左下角同时改宽高。双击左下角复位。 */
       .mf-panel__grip { position: absolute; z-index: 4; touch-action: none; }
-      .mf-panel__grip.is-e { top: 14px; right: 0; bottom: 20px; width: 7px; cursor: ew-resize; }
-      .mf-panel__grip.is-s { left: 14px; right: 20px; bottom: 0; height: 7px; cursor: ns-resize; }
-      .mf-panel__grip.is-se { right: 0; bottom: 0; width: 20px; height: 20px; cursor: nwse-resize; }
-      .mf-panel__grip.is-se::after {
-        content: ''; position: absolute; right: 5px; bottom: 5px; width: 8px; height: 8px;
-        border-right: 1.5px solid var(--mf-dim); border-bottom: 1.5px solid var(--mf-dim);
-        border-radius: 0 0 2px 0; opacity: .55; transition: opacity .15s ease;
+      .mf-panel__grip.is-w { top: 14px; left: 0; bottom: 20px; width: 7px; cursor: ew-resize; }
+      .mf-panel__grip.is-s { left: 20px; right: 20px; bottom: 0; height: 7px; cursor: ns-resize; }
+      .mf-panel__grip.is-sw { left: 0; bottom: 0; width: 20px; height: 20px; cursor: nesw-resize; }
+      .mf-panel__grip.is-sw::after {
+        content: ''; position: absolute; left: 5px; bottom: 5px; width: 8px; height: 8px;
+        border-left: 1.5px solid var(--mf-dim); border-bottom: 1.5px solid var(--mf-dim);
+        border-radius: 0 0 0 2px; opacity: .55; transition: opacity .15s ease;
       }
-      .mf-panel__grip.is-se:hover::after { opacity: 1; }
-      .mf-panel.is-resizing { animation: none; user-select: none; }
+      .mf-panel__grip.is-sw:hover::after { opacity: 1; }
+      .mf-panel.is-resizing {
+        animation: none; user-select: none;
+        /* 拖宽度时只有这块要重排：把布局影响限制在面板内部，并把尺寸提升到合成层，
+           否则下游几十行表格每帧都参与重排，手感会「跳」。paint 不收缩，避免裁掉圆角阴影。 */
+        contain: layout; will-change: width, height;
+      }
+      .mf-panel.is-resizing .mf-panel__body { overflow-anchor: none; }
       .mf-panel.is-resizing * { cursor: inherit !important; }
       .mf-panel__ident { display: flex; align-items: center; gap: 9px; min-width: 0; }
       .mf-panel__mark {
@@ -1369,7 +1518,10 @@ function kmProfileModel(gps, opts) {
       .mf-kpi__unit { font-size: var(--mf-fs-1); font-weight: 500; color: var(--mf-text-3); letter-spacing: 0; }
       .mf-kpi__sub {
         color: var(--mf-text-3); font-size: var(--mf-fs-1); min-height: 12px;
-        white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+        /* 四列布局下副标题一长就被截成「4 周均 198 · 上…」，
+           改成最多两行：仍然限高，但不再把关键数字切掉。 */
+        display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical;
+        overflow: hidden; overflow-wrap: anywhere; line-height: 1.32;
       }
       .mf-kpis.is-3 { grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 6px; }
       .mf-kpis.is-3 .mf-kpi { padding: 7px 9px 8px; }
@@ -1384,6 +1536,23 @@ function kmProfileModel(gps, opts) {
     .mf-weeks__col:hover .mf-weeks__bar { background: var(--mf-accent-soft); }
     .mf-weeks__lab { font-size: 10px; line-height: 12px; color: var(--mf-text-3); text-align: center; font-variant-numeric: tabular-nums; }
     .mf-weeks__col.is-now .mf-weeks__lab { color: var(--mf-text-2); }
+
+    /* 近 12 周日历热力格（Strava / GitHub 贡献图那一路）：列=周，行=周一到周日 */
+    .mf-heat { display: flex; gap: 3px; margin: 12px 0 4px; align-items: flex-start; }
+    .mf-heat__col { display: flex; flex-direction: column; gap: 3px; flex: none; }
+    .mf-heat__cell { display: block; width: 12px; height: 12px; border-radius: 2px; background: rgba(127,127,127,.20); }
+    .mf-heat__cell.is-hit { background: var(--mf-accent); }
+    .mf-heat__cell.is-on { cursor: pointer; }
+    .mf-heat__cell.is-on:hover { outline: 1.5px solid var(--mf-accent); outline-offset: 1px; }
+    .mf-heat__cell.is-today { outline: 1.5px solid var(--mf-text-3); outline-offset: 1px; }
+    .mf-heat__cell.is-future { opacity: .18; }
+    .mf-legend { display: flex; flex-wrap: wrap; gap: 4px 10px; font-size: var(--mf-fs-2); color: var(--mf-text-3); }
+    .mf-legend i { display: inline-block; width: 9px; height: 9px; border-radius: 2px; margin-right: 4px; vertical-align: -1px; background: var(--mf-accent); }
+
+    /* 当天心率区间（小米五区）堆叠条 */
+    .mf-zonebar { display: flex; height: 10px; border-radius: 3px; overflow: hidden; background: var(--mf-field); margin: 3px 0 6px; }
+    .mf-zonebar span { display: block; height: 100%; background: var(--mf-accent); }
+    .mf-zonebar span + span { box-shadow: inset 1px 0 0 var(--mf-surface); }
 .mf-ef { margin-top: 14px; padding-top: 12px; border-top: 1px solid var(--mf-line); }
 .mf-ef__head { display: flex; align-items: baseline; gap: 6px; flex-wrap: wrap; margin-bottom: 4px; }
 .mf-ef__val { font-size: 16px; line-height: 20px; font-weight: 500; font-variant-numeric: tabular-nums; color: var(--mf-text); }
@@ -1394,6 +1563,8 @@ function kmProfileModel(gps, opts) {
       .mf-kv__k { color: var(--mf-text-3); font-size: var(--mf-fs-2); letter-spacing: .02em; }
       .mf-kv__v { font-size: var(--mf-fs-2); text-align: right; }
       .mf-chips { display: flex; flex-wrap: wrap; gap: 5px; }
+/* 体能/疲劳曲线：横向铺满卡片，纵向 56px，不抢表格的注意力 */
+.mf-trend { display: block; width: 100%; height: auto; max-height: 56px; margin: 2px 0 6px; }
       .mf-tag {
         font-size: var(--mf-fs-1); color: var(--mf-text-2); background: transparent;
         border: 1px solid var(--mf-border); border-radius: 999px; padding: 0 7px;
@@ -1857,7 +2028,7 @@ function kmProfileModel(gps, opts) {
       const [typeFilter, setTypeFilter] = useState('all') // 'all' | 'run' | 'walk' | 'cycle' | 'other'
       const [sortDir, setSortDir] = useState('desc')
       const [visibleCount, setVisibleCount] = useState(60)
-      // 面板可拖拽缩放：宽高存 localStorage，拖右边缘/下边缘/右下角；高 0 = 撑满可用高度。
+      // 面板可拖拽缩放：宽高存 localStorage；面板贴右边，改宽度用【左边缘】，改高度用下边缘，左下角两者一起。
       const [panelSize, setPanelSize] = useState(() => {
         try {
           const raw = JSON.parse(localStorage.getItem('mifit.panelSize') || 'null')
@@ -1875,30 +2046,63 @@ function kmProfileModel(gps, opts) {
         ev.stopPropagation()
         const el = ev.currentTarget.closest('.mf-panel')
         const rect = el ? el.getBoundingClientRect() : { width: panelSizeRef.current.w, height: window.innerHeight - 64 }
-        panelDrag.current = { axis, x0: ev.clientX, y0: ev.clientY, w0: rect.width, h0: rect.height }
+        const onMove = (e) => moveResizeCore(e)
+        const onUp = () => endResizeCore()
+        // 在 window 上兜底：指针一旦离开 7px 热区，元素上的 pointermove 就收不到了，
+        // 那时尺寸会「卡住再跳」，看着也像闪。
+        window.addEventListener('pointermove', onMove, true)
+        window.addEventListener('pointerup', onUp, true)
+        window.addEventListener('pointercancel', onUp, true)
+        panelDrag.current = { axis, x0: ev.clientX, y0: ev.clientY, w0: rect.width, h0: rect.height, el, onMove, onUp, raf: 0 }
         try { ev.currentTarget.setPointerCapture(ev.pointerId) } catch (e) { /* 老浏览器 */ }
-        const panelEl = el
-        if (panelEl) panelEl.classList.add('is-resizing')
+        if (el) el.classList.add('is-resizing')
       }
-      const moveResize = (ev) => {
+      // 拖动期间只写这一个节点的 inline style，不进 React 状态：
+      // 之前每帧 setState 会把整棵面板（表格几十行）重渲染一遍，表现为「拖一下闪一下」。
+      // 再加一层 rAF 合并：pointermove 一帧会来好几次，逐次写 style 等于逐次重排。
+      const applyPanelSize = (el, size) => {
+        if (!el || !size) return
+        el.style.width = size.w + 'px'
+        el.style.height = size.h ? size.h + 'px' : ''
+      }
+      const moveResizeCore = (ev) => {
         const d = panelDrag.current
         if (!d) return
         const maxW = Math.max(380, Math.min(960, window.innerWidth - 40))
         const maxH = Math.max(360, window.innerHeight - 72)
         const next = { w: panelSizeRef.current.w, h: panelSizeRef.current.h }
-        if (d.axis !== 'y') next.w = Math.max(380, Math.min(maxW, Math.round(d.w0 + (ev.clientX - d.x0))))
-        if (d.axis !== 'x') next.h = Math.max(360, Math.min(maxH, Math.round(d.h0 + (ev.clientY - d.y0))))
+        // 左边缘往左拖 = 变宽（面板右边固定），所以是 w0 - dx
+        if (d.axis !== 'y') next.w = Math.max(380, Math.min(maxW, Math.round(d.w0 - (ev.clientX - d.x0))))
+        if (d.axis !== 'w') next.h = Math.max(360, Math.min(maxH, Math.round(d.h0 + (ev.clientY - d.y0))))
         panelSizeRef.current = next
-        setPanelSize(next)
+        if (d.raf) return
+        d.raf = requestAnimationFrame(() => {
+          d.raf = 0
+          applyPanelSize(d.el, panelSizeRef.current)
+        })
       }
-      const endResize = (ev) => {
-        if (!panelDrag.current) return
+      const endResizeCore = () => {
+        const d = panelDrag.current
+        if (!d) return
         panelDrag.current = null
-        try { ev.currentTarget.releasePointerCapture(ev.pointerId) } catch (e) { /* 没捕获也没关系 */ }
-        const el = ev.currentTarget.closest('.mf-panel')
-        if (el) el.classList.remove('is-resizing')
-        try { localStorage.setItem('mifit.panelSize', JSON.stringify(panelSizeRef.current)) } catch (e) { /* 隐私模式 */ }
+        if (d.raf) { try { cancelAnimationFrame(d.raf) } catch (e) { /* 无 rAF */ } d.raf = 0 }
+        try {
+          window.removeEventListener('pointermove', d.onMove, true)
+          window.removeEventListener('pointerup', d.onUp, true)
+          window.removeEventListener('pointercancel', d.onUp, true)
+        } catch (e) { /* 忽略 */ }
+        if (d.el) {
+          d.el.classList.remove('is-resizing')
+          // 松手时把最后一帧的值落成 DOM 尺寸，避免 rAF 被取消后停在旧值
+          applyPanelSize(d.el, panelSizeRef.current)
+        }
+        // 松手时才对齐 state：此时宽度已是最终值，React 这次重渲染不会再产生位移
+        const finalSize = { w: panelSizeRef.current.w, h: panelSizeRef.current.h }
+        setPanelSize(finalSize)
+        try { localStorage.setItem('mifit.panelSize', JSON.stringify(finalSize)) } catch (e) { /* 隐私模式 */ }
       }
+      const moveResize = moveResizeCore
+      const endResize = endResizeCore
       const resetPanelSize = () => {
         const next = { w: 468, h: 0 }
         panelSizeRef.current = next
@@ -2829,6 +3033,7 @@ const [scrolled, setScrolled] = useState(0)      // 面板正文已滚动距离�
       const cloudView = cloudFiltered.slice(0, visibleCount)
       const localView = sortByDate(local, sortDir)
       const tr = trainingModel(rows)
+      const hist = historyModel(rows)
       const eff = efficiencyModel(rows)
 
       // 胶囊本体：只显示「● 小米运动健康 · 8 分钟前」，条数一律不显示（用户要求），
@@ -3419,9 +3624,9 @@ const [scrolled, setScrolled] = useState(0)      // 面板正文已滚动距离�
           maxHeight: 'calc(100vh - 64px)',
         },
       },
-        h('div', { className: 'mf-panel__grip is-e', onPointerDown: beginResize('x'), onPointerMove: moveResize, onPointerUp: endResize, onPointerCancel: endResize, title: '拖动调整宽度' }),
-        h('div', { className: 'mf-panel__grip is-s', onPointerDown: beginResize('y'), onPointerMove: moveResize, onPointerUp: endResize, onPointerCancel: endResize, title: '拖动调整高度' }),
-        h('div', { className: 'mf-panel__grip is-se', onPointerDown: beginResize('both'), onPointerMove: moveResize, onPointerUp: endResize, onPointerCancel: endResize, title: '拖动调整宽高（双击恢复默认）', onDoubleClick: resetPanelSize }),
+        h('div', { className: 'mf-panel__grip is-w', onPointerDown: beginResize('w'), onPointerMove: moveResize, onPointerUp: endResize, onPointerCancel: endResize, title: '拖动左边缘调整宽度（面板贴右边，往左拖变宽）' }),
+        h('div', { className: 'mf-panel__grip is-s', onPointerDown: beginResize('y'), onPointerMove: moveResize, onPointerUp: endResize, onPointerCancel: endResize, title: '拖动下边缘调整高度' }),
+        h('div', { className: 'mf-panel__grip is-sw', onPointerDown: beginResize('both'), onPointerMove: moveResize, onPointerUp: endResize, onPointerCancel: endResize, title: '拖动左下角同时调整宽高（双击恢复默认 468×自适应）', onDoubleClick: resetPanelSize }),
         // 头部常驻：无论滚到哪，✕ 与标题都在原处（固定在面板顶部，不随内容滚动）。
         h('div', { className: 'mf-panel__head' },
           h('div', { className: 'mf-panel__ident' },
@@ -3684,6 +3889,19 @@ const [scrolled, setScrolled] = useState(0)      // 面板正文已滚动距离�
             },
               h('div', { className: 'mf-weeks__bar', style: { height: Math.max(2, Math.round(w.pct * 0.36)) + 'px' } }),
               h('div', { className: 'mf-weeks__lab' }, w.lab)))),
+          // 体能与疲劳：Strava Fitness & Freshness 的曲线化表达。
+          // 数字解释在 tooltip，曲线负责回答「最近是不是加得太快」。
+          h('div', { className: 'mf-card__foot' },
+            h('div', {
+              className: 'mf-card__title',
+              title: '按天把 train_load 做指数衰减：体能 CTL 时间常数 42 天，疲劳 ATL 7 天，状态 = 体能 − 疲劳。实线体能、虚线疲劳',
+            }, '体能与疲劳 · 84 天'),
+            dualTrend(tr.fit.ctl, tr.fit.atl, { aria: '体能 84 天曲线（实线）与疲劳曲线（虚线）' }),
+            h('div', { className: 'mf-chips' },
+              h('span', { className: 'mf-tag' }, '体能 ' + Math.round(tr.fit.ctlNow)),
+              h('span', { className: 'mf-tag' }, '疲劳 ' + Math.round(tr.fit.atlNow)),
+              h('span', { className: 'mf-tag' }, '状态 ' + (tr.fit.form >= 0 ? '+' : '') + Math.round(tr.fit.form)),
+              h('span', { className: 'mf-tag' }, tr.fit.label))),
           // 有氧效率趋势：跑量之外的另一条「练到了没有」的证据。
           eff.ok ? h(EfCard, { eff }) : null,
           tr.race ? h('div', { className: 'mf-card__foot' },
@@ -3710,9 +3928,55 @@ const [scrolled, setScrolled] = useState(0)      // 面板正文已滚动距离�
               (tr.last.pace ? ' @' + tr.last.pace : '') : '')),
         ) : null,
 
+        // ---- 历史：12 周日历热力格 + 本周 vs 上周 + 个人最佳（参考 Strava / Garmin Connect）----
+        hist.ok ? h('section', { className: 'mf-card' },
+          h('div', { className: 'mf-card__head' },
+            h('strong', { className: 'mf-card__title', title: '每天一格，颜色越深 train_load 越大；点有训练的格子跳到那天' }, '日历 · 近 12 周'),
+            h('span', { className: 'mf-card__meta' }, hist.cmp.now.n + ' 次 / 近 7 天'),
+          ),
+          h('div', { className: 'mf-heat', role: 'img', 'aria-label': '近 12 周训练热力图，颜色深浅表示当天负荷' },
+            hist.heat.map((col, ci) => h('div', { key: ci, className: 'mf-heat__col' },
+              col.map((c) => h('span', {
+                key: c.date,
+                className: 'mf-heat__cell' + (c.future ? ' is-future' : ' is-on') + (c.load ? ' is-hit' : '') + (c.today ? ' is-today' : ''),
+                style: c.level ? { opacity: [0, .22, .42, .66, .92][c.level] } : undefined,
+                title: c.date + (c.n ? '：' + c.n + ' 次 · ' + c.km.toFixed(1) + ' km · 负荷 ' + Math.round(c.load) : '：没练'),
+                onClick: c.future ? undefined : () => {
+                  setDayDate(c.date)
+                  setTimeout(() => {
+                    const el = document.getElementById('mf-day')
+                    if (el && el.scrollIntoView) el.scrollIntoView({ block: 'start', behavior: 'smooth' })
+                  }, 80)
+                },
+              })))),
+          ),
+          h('div', { className: 'mf-legend', style: { marginBottom: 10 } },
+            h('span', null, '浅=轻，深=重；空心=没练'),
+            h('span', null, '最大单日 ' + Math.round(hist.maxLoad))),
+          (function () {
+            const pct = (a, b) => (b > 0 ? Math.round(((a - b) / b) * 100) : (a > 0 ? 100 : 0))
+            const del = (a, b) => {
+              const p = pct(a, b)
+              if (!a && !b) return '两周都没数据'
+              if (!p) return '与上周持平'
+              return (p > 0 ? '▲ ' : '▼ ') + Math.abs(p) + '% 较上周'
+            }
+            return h('div', { className: 'mf-kpis is-4' },
+              statCell('次数', hist.cmp.now.n + ' 次', del(hist.cmp.now.n, hist.cmp.prev.n), '本周（近 7 天）vs 上周'),
+              statCell('距离', hist.cmp.now.km.toFixed(1) + ' km', del(hist.cmp.now.km, hist.cmp.prev.km), '本周 vs 上周里程'),
+              statCell('时长', fmtHours(hist.cmp.now.sec) + ' h', del(hist.cmp.now.sec, hist.cmp.prev.sec), '本周 vs 上周总时长'),
+              statCell('负荷', String(Math.round(hist.cmp.now.load)), del(hist.cmp.now.load, hist.cmp.prev.load), 'train_load 合计；跨周比较才有效'),
+            )
+          })(),
+          hist.pb.length ? h('div', { className: 'mf-card__foot' },
+            h('div', { className: 'mf-card__title', title: '本地全部历史里的最好值；不是分段纪录（不算 5 km PB 那种）' }, '个人最佳'),
+            h('div', { className: 'mf-chips' },
+              hist.pb.map((p, i) => h('span', { key: i, className: 'mf-tag', title: p.k + '：' + p.sub }, p.k + ' ' + p.v)))) : null,
+        ) : null,
+
         // ---- 「这一天」：1 分钟心率曲线 + 睡眠分期色带 + 静息心率 + 当天课次 ----
         // 云端最细粒度就是 1 分钟；逐秒只在「本机镜像」里，所以这里标题写明粒度，避免误解。
-        h('section', { className: 'mf-card' },
+        h('section', { className: 'mf-card', id: 'mf-day' },
           h('div', { className: 'mf-card__head' },
             h('strong', { className: 'mf-card__title', title: '云端 1 分钟心率 + 睡眠分期 + 静息心率 + 当天课次' }, '这一天'),
             h('span', { className: 'mf-card__meta', title: '云端心率原始粒度 1 分钟；1 秒级只有本机 record 能给' },
@@ -3750,6 +4014,17 @@ const [scrolled, setScrolled] = useState(0)      // 面板正文已滚动距离�
             const hrCfg = buildChart(hrPts, { h: 78 })
             const tl = stageTimeline(dayData.sleep_stages)
             const acts = dayData.activities || []
+            // 当天心率区间：小米五区（热身/燃脂/有氧/无氧/极限），按秒汇总
+            const ZONE_KEYS = [['warmup', '热身', .18], ['fatburn', '燃脂', .34], ['aerobic', '有氧', .52], ['anaerobic', '无氧', .74], ['extreme', '极限', 1]]
+            const zoneSec = {}
+            acts.forEach((a) => {
+              const z = (a && a.zones) || {}
+              ZONE_KEYS.forEach((kk) => { zoneSec[kk[0]] = (zoneSec[kk[0]] || 0) + (Number(z[kk[0]]) || 0) })
+            })
+            const zoneTotal = ZONE_KEYS.reduce((s, kk) => s + (zoneSec[kk[0]] || 0), 0)
+            const zoneParts = zoneTotal > 0 ? ZONE_KEYS.map((kk) => ({
+              label: kk[1], sec: zoneSec[kk[0]] || 0, opacity: kk[2], pct: ((zoneSec[kk[0]] || 0) / zoneTotal) * 100,
+            })).filter((p) => p.sec > 0) : null
             return h('div', null,
               hrCfg ? h('div', { style: { marginBottom: 8 } },
                 h('div', { style: { color: C.dim, fontSize: 'var(--mf-fs-2)', marginBottom: 2 } },
@@ -3766,6 +4041,19 @@ const [scrolled, setScrolled] = useState(0)      // 面板正文已滚动距离�
                     h('span', { style: { marginLeft: 6 } }, btn('补拉（增量）', () => pullFinest(14, true), { title: '只补本地 CSV 之后的点，通常几秒' })),
                     h('span', { style: { marginLeft: 4 } }, btn('整段重拉 14 天', () => pullFinest(14, false), { title: '按 14 天窗口重拉一遍，较慢（1 天窗口也要 1~2 分钟）', kind: 'quiet' })))
                   : '这一天没有心率点（手环没戴或没同步）。'),
+
+              zoneParts ? h('div', { style: { marginBottom: 8 } },
+                h('div', { style: { color: C.dim, fontSize: 'var(--mf-fs-2)', marginBottom: 1 }, title: '小米五区间按当天课次时长汇总；空条说明这天没有课次' },
+                  '心率区间 · ' + fmtDur(zoneTotal) + '（课次内）'),
+                h('div', { className: 'mf-zonebar', role: 'img', 'aria-label': zoneParts.map((p) => p.label + ' ' + Math.round(p.pct) + '%').join('，') },
+                  zoneParts.map((p, i) => h('span', {
+                    key: i, style: { width: p.pct + '%', opacity: p.opacity },
+                    title: p.label + ' ' + fmtDur(p.sec) + ' · ' + p.pct.toFixed(0) + '%',
+                  }))),
+                h('div', { className: 'mf-legend' },
+                  zoneParts.map((p, i) => h('span', { key: i },
+                    h('i', { style: { opacity: p.opacity } }),
+                    p.label + ' ' + Math.round(p.pct) + '%')))) : null,
 
               tl ? h('div', { style: { marginBottom: 8 } },
                 h('div', { style: { color: C.dim, fontSize: 'var(--mf-fs-2)', marginBottom: 3 }, title: '按真实钟点定位；一天可能有多个 session（含午睡）' },
@@ -4029,6 +4317,7 @@ const [scrolled, setScrolled] = useState(0)      // 面板正文已滚动距离�
           dayHrToPoints, stageTimeline, shiftDate, clockLabel, parseClock, trackPath,
           splitsSummary, kmProfileModel, gradeTone,
           trainingModel, efficiencyModel, fmtHours,
+          historyModel, dualTrend,
       toCsv, dayCsv,
         }
         // 组件也给验收脚本一份：react-dom/server 直接渲染字符串，不必开整个面板。

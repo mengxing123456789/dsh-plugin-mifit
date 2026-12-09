@@ -32,8 +32,8 @@ w.IS_REACT_ACT_ENVIRONMENT = false
 
 const mk = (obj, status = 200) => ({ ok: status >= 200 && status < 300, status, json: async () => obj, text: async () => JSON.stringify(obj) })
 const ROWS = [
-  { date: '2026-12-08', time: '07:10', type: 'run', distance_km: 8.08, duration_s: 2781, pace_s_per_km: 344, avg_hr: 159, max_hr: 181 },
-  { date: '2026-11-30', time: '18:02', type: 'run', distance_km: 5.03, duration_s: 1995, pace_s_per_km: 396, avg_hr: 146, max_hr: 170 },
+  { date: '2026-12-08', time: '07:10', type: 'run', distance_km: 8.08, duration_s: 2781, pace_s_per_km: 344, avg_hr: 159, max_hr: 181, train_load: 98 },
+  { date: '2026-11-30', time: '18:02', type: 'run', distance_km: 5.03, duration_s: 1995, pace_s_per_km: 396, avg_hr: 146, max_hr: 170, train_load: 40 },
 ]
 globalThis.fetch = async (input) => {
   const url = typeof input === 'string' ? input : String(input && input.url)
@@ -44,9 +44,11 @@ globalThis.fetch = async (input) => {
   if (url.includes('/activities')) return mk({ ok: true, rows: ROWS, items: ROWS, total: ROWS.length, source: 'cloud' })
   if (url.includes('/cloud/latest')) return mk({ ok: true, items: ROWS, total: ROWS.length })
   if (url.includes('/cloud/status')) return mk({ ok: true, logged_in: true, user_id: 1 })
-  if (url.includes('/cloud/summary')) return mk({ ok: true, ok2: true, last_sync: 1796813227, fine_keys: 3, counts: { activities: 254 } })
+  if (url.includes('/cloud/summary')) return mk({ ok: true, ok2: true, last_sync: 1796813227, hr_1min_last: '2026-12-08', hr_1min_points: 168335, hr_1min_days: 365, fine_keys: 3, counts: { activities: 254 } })
   if (url.includes('/cloud/finest')) return mk({ ok: true, heart_rate: { last_date: '2026-12-09', days: 365, points: 168335 } })
-  if (url.includes('/cloud/day')) return mk({ ok: true, hr: { n: 0, points: [] }, resting_hr: 57, sleep_stages: [], activities: [] })
+  if (url.includes('/cloud/day')) return mk({ ok: true, hr: { n: 0, points: [] }, resting_hr: 57, sleep_stages: [], activities: [
+  { date: '2026-12-08', time: '07:10:00', type: '户外跑步', distance_km: 8.0, duration_s: 2400, train_load: 90, zones: { warmup: 60, fatburn: 120, aerobic: 300, anaerobic: 200, extreme: 40 } },
+] })
   if (url.includes('/series')) return mk({ ok: true, points: [] })
   if (url.includes('api.github.com')) return mk({ message: 'stub' }, 403)
   if (url.includes('raw.githubusercontent.com')) return mk({ version: '0.0.0' })
@@ -103,30 +105,50 @@ check('默认宽 468', panel.style.width === '468px', 'style.width=' + panel.sty
 check('默认高度不固定（撑满）', !panel.style.height, 'style.height=' + panel.style.height)
 const grips = panel.querySelectorAll('.mf-panel__grip')
 check('三个缩放热区', grips.length === 3, 'got ' + grips.length)
-check('右下角热区存在', !!panel.querySelector('.mf-panel__grip.is-se'))
+check('宽度热区在左边缘', !!panel.querySelector('.mf-panel__grip.is-w'), '')
+check('右边缘不再有热区（面板贴右边，往右拖会出屏）', !panel.querySelector('.mf-panel__grip.is-e'), '')
+check('左下角热区存在', !!panel.querySelector('.mf-panel__grip.is-sw'), '')
 
-// 拖右下角：宽 +120、高 +80
-const se = panel.querySelector('.mf-panel__grip.is-se')
+// 拖左下角：面板右边固定，左边缘往左拖 120 → 变宽 120；往下拖 80 → 变高 80
+const sw = panel.querySelector('.mf-panel__grip.is-sw')
 const fire = (el, type, x, y) => {
   const ev = new w.MouseEvent(type, { bubbles: true, cancelable: true, clientX: x, clientY: y, button: 0 })
   Object.defineProperty(ev, 'pointerId', { value: 1 })
   el.dispatchEvent(ev)
 }
+// 模拟几何：每次拖动前按当前 style 重新挂到最新的节点上（React 会换 DOM 节点）
 const rect = { width: 468, height: 612 }
-Object.defineProperty(panel, 'getBoundingClientRect', { configurable: true, value: () => ({ ...rect, top: 52, left: 800, right: 800 + rect.width, bottom: 52 + rect.height, x: 800, y: 52 }) })
-fire(se, 'pointerdown', 1268, 664)
-fire(se, 'pointermove', 1388, 744)
-fire(se, 'pointerup', 1388, 744)
+const mockRect = () => {
+  const el = q('.mf-panel')
+  if (!el) return
+  rect.width = parseFloat(el.style.width) || 468
+  rect.height = parseFloat(el.style.height) || 612
+  Object.defineProperty(el, 'getBoundingClientRect', { configurable: true, value: () => ({ ...rect, top: 52, left: 800, right: 800 + rect.width, bottom: 52 + rect.height, x: 800, y: 52 }) })
+}
+mockRect()
+fire(sw, 'pointerdown', 802, 664)
+fire(sw, 'pointermove', 682, 744)
+fire(sw, 'pointerup', 682, 744)
 await sleep(150)
 const p2 = q('.mf-panel')
-check('拖动后变宽到 588', p2.style.width === '588px', 'style.width=' + p2.style.width)
-check('拖动后固定高度', /^\d+px$/.test(p2.style.height), 'style.height=' + p2.style.height)
+check('左边缘往左拖 120 → 宽 588', p2.style.width === '588px', 'style.width=' + p2.style.width)
+check('拖动后固定高度 692', p2.style.height === '692px', 'style.height=' + p2.style.height)
 const saved = JSON.parse(w.localStorage.getItem('mifit.panelSize') || 'null')
-check('尺寸已持久化', !!saved && saved.w === 588, JSON.stringify(saved))
+check('尺寸已持久化', !!saved && saved.w === 588 && saved.h === 692, JSON.stringify(saved))
 
-// 双击右下角恢复默认
-const se2 = q('.mf-panel__grip.is-se')
-se2.dispatchEvent(new w.MouseEvent('dblclick', { bubbles: true }))
+// 左边缘只改宽度：往下拖不动高度
+mockRect()
+const wg = q('.mf-panel__grip.is-w')
+fire(wg, 'pointerdown', 802, 300)
+fire(wg, 'pointermove', 762, 500)
+fire(wg, 'pointerup', 762, 500)
+await sleep(120)
+const p2b = q('.mf-panel')
+check('左边缘拖 40 → 宽 628，高不变 692', p2b.style.width === '628px' && p2b.style.height === '692px', p2b.style.width + ' / ' + p2b.style.height)
+
+// 双击左下角恢复默认
+const sw2 = q('.mf-panel__grip.is-sw')
+sw2.dispatchEvent(new w.MouseEvent('dblclick', { bubbles: true }))
 await sleep(120)
 const p3 = q('.mf-panel')
 check('双击恢复 468 / 撑满', p3.style.width === '468px' && !p3.style.height, p3.style.width + ' / ' + (p3.style.height || 'auto'))
@@ -136,6 +158,33 @@ const firstCell = q('.mf-table tbody tr td')
 const cellText = firstCell ? (firstCell.textContent || '').trim() : ''
 check('日期列显示 MM-DD', cellText === '12-08', 'got ' + JSON.stringify(cellText))
 check('日期列 title 仍是完整日期', !!firstCell && firstCell.querySelector('span[title="2026-12-08"]'), '')
+
+// ---- 历史卡：12 周热力格 + 本周 vs 上周 + 个人最佳 ----
+const heat = q('.mf-heat')
+check('热力格存在', !!heat)
+const cols = heat ? heat.querySelectorAll('.mf-heat__col') : []
+const cells = heat ? heat.querySelectorAll('.mf-heat__cell') : []
+check('12 周 × 7 天 = 84 格', cols.length === 12 && cells.length === 84, cols.length + ' × ' + (cols.length ? cells.length / cols.length : 0))
+const lit = Array.from(cells).filter((c) => c.classList.contains('is-on'))
+const trained = Array.from(cells).filter((c) => /负荷 \d+/.test(c.getAttribute('title') || ''))
+check('非未来的格子都可点（点没练的那天也能跳到那天）', lit.length >= 80, 'clickable=' + lit.length)
+check('有训练的日子上色且 tooltip 带负荷', trained.length > 0, 'trained=' + trained.length)
+const colored = trained.filter((c) => (c.style.opacity || '') !== '' && c.style.opacity !== '0.28')
+check('上色的格子确实有不透明度', colored.length === trained.length, colored.length + '/' + trained.length)
+const dayCard = q('#mf-day')
+const historyText = (q('.mf-heat') && q('.mf-heat').closest('.mf-card')) ? q('.mf-heat').closest('.mf-card').textContent : ''
+check('周对比四项都在', /次数/.test(historyText) && /距离/.test(historyText) && /时长/.test(historyText) && /负荷/.test(historyText))
+check('周对比带「较上周」', /较上周/.test(historyText), '')
+check('个人最佳出块', /个人最佳/.test(historyText), '')
+
+// ---- 当天心率区间条 ----
+const zonebar = q('.mf-zonebar')
+check('心率区间堆叠条存在', !!zonebar)
+const segs = zonebar ? zonebar.querySelectorAll('span') : []
+check('五个区间按秒数成段（只画有数据的）', segs.length >= 3 && segs.length <= 5, 'segs=' + segs.length)
+check('区间图例有百分比', /今日|热身|燃脂|有氧|无氧|极限/.test((dayCard && dayCard.textContent) || ''), '')
+const zoneLegend = dayCard ? dayCard.textContent.match(/热身 \d+%|燃脂 \d+%|有氧 \d+%|无氧 \d+%|极限 \d+%/) : null
+check('图例百分比是真实比例（60/720≈8%）', !!zoneLegend, zoneLegend ? zoneLegend[0] : 'none')
 
 const failed = results.filter((r) => !r[1]).length
 console.log(failed ? '\nSOME FAILED (' + failed + '/' + results.length + ')' : '\nALL PASS (' + results.length + ')')

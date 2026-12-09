@@ -293,13 +293,33 @@ def main() -> int:
     data: dict[str, list] = {}
     fail_count = 0
 
-    for key in keys:
+    # 13 个 key 的请求是相互独立的网络往返，串行就是把各自的时延加在一起。
+    # 先并发拉回来（只读，不落盘），再在主线程里按固定顺序合并写盘，避免并发写同一目录。
+    from concurrent.futures import ThreadPoolExecutor
+
+    def _fetch(one_key: str):
         t0 = time.time()
         try:
-            items, meta = pull_key(sess, key, start, end)
+            items, meta = pull_key(sess, one_key, start, end)
         except Exception as ex:  # noqa: BLE001  单个 key 失败不拖垮其它 key
             items, meta = [], {"error": str(ex).strip()[:200] or type(ex).__name__,
                                "code": "exception", "pages": 0}
+        return one_key, items, meta, time.time() - t0
+
+    fetched_map: dict[str, tuple] = {}
+    workers = max(1, min(6, len(keys)))
+    if len(keys) > 1:
+        with ThreadPoolExecutor(max_workers=workers) as pool:
+            for one_key, items, meta, cost in pool.map(_fetch, keys):
+                fetched_map[one_key] = (items, meta, cost)
+    else:
+        for one_key in keys:
+            one_key, items, meta, cost = _fetch(one_key)
+            fetched_map[one_key] = (items, meta, cost)
+
+    for key in keys:
+        items, meta, fetch_secs = fetched_map.get(key, ([], {"pages": 0}, 0.0))
+        t0 = time.time() - fetch_secs
         fetched = len(items)
         # 与已有 JSON 合并（按 sid|time|value 去重，剔除窗口外），增量拉取但存完整窗口
         old_path = os.path.join(raw_dir, key + ".json")

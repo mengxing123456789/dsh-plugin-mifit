@@ -2166,11 +2166,13 @@ def cloud_sync():
         script_dir = os.path.dirname(os.path.abspath(__file__))
         py = sys.executable
         jobs = [
-            ("sport", [py, "-X", "utf8", os.path.join(script_dir, "mihlth.py"),
-                       "--sport", "--limit", "50"]),
+            # 顺序有讲究：最便宜的 daily 先跑，把当日汇总先落盘；
+            # 然后是 raw（13 个 key 的小请求），最后是最慢的 sport（6 页运动记录）。
             ("daily", [py, "-X", "utf8", os.path.join(script_dir, "mifit_health.py"), "--pull"]),
             ("raw", [py, "-X", "utf8", os.path.join(script_dir, "mifit_cloud_pull.py"),
                      "--days", "30"]),
+            ("sport", [py, "-X", "utf8", os.path.join(script_dir, "mihlth.py"),
+                       "--sport", "--limit", "50"]),
         ]
         # Windows: 无控制台的父进程直接 CreateProcess 一个控制台程序，系统会新开 conhost 黑窗。
         # windowsHide 只盖住 python 自己，盖不住 python 再拉起的子进程，所以这里必须显式关窗。
@@ -2202,9 +2204,9 @@ def cloud_sync():
                         "hint": "检查网络/代理；或用 --refresh 单独重试这一步"}
 
         t0 = time.time()
-        with ThreadPoolExecutor(max_workers=len(jobs)) as ex:
-            ran = list(ex.map(_run, jobs))          # ex.map 按 jobs 顺序返回
-        steps = ran
+        # 串行而不是并行：同一个 token 并发打小米接口会互相排队，
+        # 2026-12-09 实测 并行 11.4 s / 串行 7.4 s（sport 4.5 + raw 2.2 + daily 0.7）。
+        steps = [_run(job) for job in jobs]
         # 只在真正吃到 401 时才续票 —— _token_state() 的 7 天 TTL 只是保守估计：
         # 2026-12-06 实测 serviceToken 才 3 天就被 hlth 接口判 401，而 TTL 还显示「没过期」，
         # 于是同步整轮失败、面板上只看到「同步失败」。这里按实际回包反应，续一次再重跑那几步。
