@@ -285,7 +285,7 @@ dsh-plugin-mifit/
 | POST | `/cloud/sms/start` / `/cloud/sms/verify` | 本机服务 | 短信登录两步 |
 | GET | `/cloud/check` | 本机服务 | 本机逐秒均值 × 云端聚合值对照 |
 | GET | `/cloud/finest` | 本机服务 | 本机「最细」数据补到哪天：`heart_rate.first_date/last_date/days/points/stale_hours` |
-| POST | `/cloud/finest` | 本机服务 | 补拉最近 N 天 1 分钟心率（`{"days":14}`），返回 `seconds` / `tail` / `coverage` |
+| POST | `/cloud/finest` | 本机服务 | 补拉最近 N 天 1 分钟心率（`{"days":14,"incremental":true}`；增量默认开，秒级；`incremental:false` 整段重拉，较慢），返回 `seconds` / `tail` / `coverage` |
 
 返回字段与错误码见 [`docs/API.md`](./docs/API.md)。
 

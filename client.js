@@ -2232,11 +2232,11 @@ const [scrolled, setScrolled] = useState(0)      // 面板正文已滚动距离�
         // 顺手取一次「本机最细数据补到哪天」：用来区分「真没数据」和「没补拉」。
         get('/cloud/finest').then(setCov).catch(() => setCov(null))
       }, [])
-      const pullFinest = useCallback(async (days) => {
-        setBusy('补拉心率 ' + days + ' 天')
+      const pullFinest = useCallback(async (days, incremental = true) => {
+        setBusy(incremental ? '补拉心率（增量）' : '补拉心率 ' + days + ' 天')
         setBusyT0(Date.now())
         try {
-          const out = await post('/cloud/finest', { days, only: 'heart_rate' })
+          const out = await post('/cloud/finest', { days, only: 'heart_rate', incremental })
           if (out && out.ok) {
             const c = out.coverage && out.coverage.heart_rate
             setToast({ text: '补拉完成：' + (c && c.last_date ? '心率已到 ' + c.last_date : '已更新') + '（' + out.seconds + 's）', kind: 'ok', at: Date.now() })
@@ -3763,7 +3763,8 @@ const [scrolled, setScrolled] = useState(0)      // 面板正文已滚动距离�
                 (!hrCfg && cov && cov.heart_rate && cov.heart_rate.last_date && dayDate && cov.heart_rate.last_date < dayDate)
                   ? h('span', null,
                     '本机逐分钟心率只补到 ' + cov.heart_rate.last_date + '，这天还没拉过。',
-                    h('span', { style: { marginLeft: 6 } }, btn('补拉最近 14 天', () => pullFinest(14), { title: 'POST /cloud/finest：从云端补 1 分钟心率，不动手环数据' })))
+                    h('span', { style: { marginLeft: 6 } }, btn('补拉（增量）', () => pullFinest(14, true), { title: '只补本地 CSV 之后的点，通常几秒' })),
+                    h('span', { style: { marginLeft: 4 } }, btn('整段重拉 14 天', () => pullFinest(14, false), { title: '按 14 天窗口重拉一遍，较慢（1 天窗口也要 1~2 分钟）', kind: 'quiet' })))
                   : '这一天没有心率点（手环没戴或没同步）。'),
 
               tl ? h('div', { style: { marginBottom: 8 } },

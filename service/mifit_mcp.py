@@ -1903,21 +1903,45 @@ def finest_coverage():
     return out
 
 
-def cloud_finest_pull(days=14, only="heart_rate"):
-    """补拉云端最细数据（默认最近 14 天 1 分钟心率）。
+def cloud_finest_pull(days=14, only="heart_rate", incremental=True):
+    """补拉云端最细数据（默认增量：接上本地 CSV 的最新时间，几秒钟）。
 
-    POST /cloud/finest  {"days": 14, "only": "heart_rate"}
+    POST /cloud/finest  {"days": 14, "only": "heart_rate", "incremental": true}
+    incremental=false 时按 days 窗口整段重拉（慢，1 天也要 1~2 分钟）。
     """
     try:
         days = max(1, min(366, int(days or 14)))
     except (TypeError, ValueError):
         days = 14
     only = (only or "heart_rate").strip() or "heart_rate"
-    script = os.path.join(os.path.dirname(os.path.abspath(__file__)), "pull_finest.py")
-    if not os.path.exists(script):
-        raise ServiceError(500, "找不到 pull_finest.py：%s" % script,
-                           "确认 scripts/ 目录里有 pull_finest.py", "missing_script")
+    here = os.path.dirname(os.path.abspath(__file__))
+    # 依次找：环境变量指定 → 服务目录同层 → 服务目录的上级 scripts/ → 数据根下 scripts/
+    cands = []
+    if os.environ.get("MIFIT_PULL_SCRIPT"):
+        cands.append(os.environ["MIFIT_PULL_SCRIPT"])
+    cands += [
+        os.path.join(here, "pull_finest.py"),
+        os.path.join(os.path.dirname(here), "scripts", "pull_finest.py"),
+        os.path.join(os.path.dirname(os.path.dirname(here)), "scripts", "pull_finest.py"),
+    ]
+    try:
+        base = os.path.dirname(os.path.abspath(ML.OUT_DEFAULT))
+        for _ in range(5):
+            cands.append(os.path.join(base, "scripts", "pull_finest.py"))
+            parent = os.path.dirname(base)
+            if parent == base:
+                break
+            base = parent
+    except Exception:
+        pass
+    script = next((c for c in cands if c and os.path.exists(c)), "")
+    if not script:
+        raise ServiceError(500, "找不到 pull_finest.py",
+                           "把它放到数据根的 scripts/，或用环境变量 MIFIT_PULL_SCRIPT 指过去；找过：%s"
+                           % " | ".join(c for c in cands if c), "missing_script")
     cmd = [sys.executable, "-X", "utf8", script, "--only", only, "--minute-days", str(days)]
+    if incremental:
+        cmd.append("--incremental")
     t0 = time.time()
     try:
         p = subprocess.run(cmd, capture_output=True, text=True, encoding="utf-8",
@@ -1932,6 +1956,7 @@ def cloud_finest_pull(days=14, only="heart_rate"):
         "seconds": round(time.time() - t0, 1),
         "days": days,
         "only": only,
+        "incremental": bool(incremental),
         "tail": tail,
         "coverage": finest_coverage(),
     }
@@ -2487,7 +2512,8 @@ def serve_http(port, host="127.0.0.1"):
                 if p == "/cloud/sync":
                     return cloud_sync()
                 if p == "/cloud/finest":
-                    return cloud_finest_pull(body.get("days") or 14, body.get("only") or "heart_rate")
+                    return cloud_finest_pull(body.get("days") or 14, body.get("only") or "heart_rate",
+                                             bool(body.get("incremental", True)))
                 return tool_refresh({})
             return self._run(run)
 

@@ -2,6 +2,20 @@
 
 遵循 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/) 与[语义化版本](https://semver.org/lang/zh-CN/)。
 
+## [1.7.1] - 2026-12-09
+
+### Fixed — 「补拉心率」不再傻等两分钟
+
+- `POST /cloud/finest` 默认走**增量**：先读本地 CSV 的最新时间，只向云端要之后的点。实测 **0.9 秒**（同样的事整段重拉 1 天窗口要 **129 秒**）。
+- `pull_hr_window.pull_window(..., since_ts=)`：翻页一旦接上本地历史就停，不再往回翻满 365 天。
+- `pull_finest.py --incremental`：读已有 CSV、留 1 小时重叠补间断、合并写回（原来整表重写，增量会把历史截掉）。
+- 服务端找脚本不再写死一个路径：`MIFIT_PULL_SCRIPT` → 服务目录 → 插件 `scripts/` → 从数据根逐级向上 5 层的 `scripts/`。
+- 面板按钮拆成两个：「补拉（增量）」（默认，秒级）与「整段重拉 14 天」（慢，兜底）。
+
+### Tests
+
+`npm test` 10 组 **229 条**全过。
+
 ## [1.7.0] - 2026-12-09
 
 ### Added — 面板能像客户端一样拖大小
