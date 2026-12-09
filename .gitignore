@@ -36,3 +36,6 @@ __pycache__/
 
 # 鏈湴璁捐鎵撶（宸ュ叿鑽夌ǹ
 .taste-skill/
+
+# 发版临时说明
+.release-notes-*.md
