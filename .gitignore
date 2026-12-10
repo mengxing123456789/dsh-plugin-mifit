@@ -39,3 +39,8 @@ __pycache__/
 
 # 发版临时说明
 .release-notes-*.md
+
+# REA 閫嗗悜鍙栨牱鐨勭涓夋柟婧愮爜涓庢湰鍦伴瑙堜骇鐗╋紙涓嶅叆搴擄級
+.rea/
+.out/
+preview_panel.mjs

@@ -3,7 +3,7 @@ window.__ModuleLoader__.load({
   factory(require) {
     const React = require('react')
     const h = React.createElement
-    const { useState, useEffect, useCallback, useRef, Fragment } = React
+    const { useState, useEffect, useLayoutEffect, useCallback, useRef, Fragment } = React
     // 服务基址：默认本机 8788，但允许被覆盖（换端口 / 反向代理 / 远程服务）。
     //  1) window.__MIFIT_API__（宿主或页面注入，优先级最高）
     //  2) localStorage['mifit.api']（用户手动改过，面板里的「服务地址」会写它）
@@ -35,6 +35,7 @@ window.__ModuleLoader__.load({
       autoCloud: false,
       pluginCheck: true,
       pluginAuto: false,
+      loadMetric: 'mi',
     }
     function loadPrefs() {
       try {
@@ -690,6 +691,104 @@ function dayIndex(dateStr, today) {
   return Math.round((b - a) / 86400000)
 }
 
+/* 状态分带：把 form = CTL − ATL 映射到五档。
+   阈值 −30 / −10 / 5 / 25 取自 Elevate 的 TrainingZone（Elevate 与 GoldenCheetah 都把
+   CTL 常数 42、ATL 常数 7 作为默认，TSB = CTL − ATL，所以同一套阈值可以直接复用）。
+   ≤ −30 过度负荷 · ≤ −10 最佳 · ≤ 5 中性 · ≤ 25 新鲜 · > 25 减量过多 */
+function formZoneOf(form) {
+  const f = Number(form) || 0
+  if (f <= -30) return { id: 'overload', label: '过度负荷', tone: 'danger', hint: '连续高负荷，先减量再谈进步' }
+  if (f <= -10) return { id: 'optimal', label: '最佳区间', tone: 'ok', hint: '带着一点疲劳训练，比赛期常见的甜点区' }
+  if (f <= 5) return { id: 'neutral', label: '中性', tone: 'muted', hint: '疲劳已消化大半，日常训练区' }
+  if (f <= 25) return { id: 'fresh', label: '新鲜', tone: 'ok', hint: '休息足够，适合测成绩或比赛' }
+  return { id: 'transition', label: '减量过多', tone: 'warn', hint: '停练太久，体能正在往下掉' }
+}
+
+// —— 负荷口径（可切换）——
+// 小米的 train_load 是黑盒（按心率区间 × 时长加权）；另外给两种公开口径，便于和别的工具对数：
+//   trimp = Banister：分钟 × ΔHR × 0.64·e^(1.92·ΔHR)，ΔHR=(avgHR−HRrest)/(HRmax−HRrest)
+//   rtss  = 小时 × IF² × 100，IF = 阈值配速 ÷ 实际配速（阈值配速用近期最快 5km+ 的配速估）
+// 口径只影响聚合与曲线，不改云端数据；缺输入的记录退回小米值并标注。
+const LOAD_METRICS = [
+  { id: 'mi', label: '小米', hint: '直接用小米运动健康自带的 train_load（0–100+）' },
+  { id: 'trimp', label: 'TRIMP', hint: 'Banister：分钟 × ΔHR × 0.64·e^(1.92·ΔHR)；ΔHR 用本次平均心率与 (HRmax, HRrest) 推算' },
+  { id: 'rtss', label: 'rTSS', hint: '小时 × IF² × 100；IF = 阈值配速 ÷ 实际配速，阈值配速取近期最快 5km+ 的配速' },
+]
+
+// 口径参数：HRmax 取记录里出现过的最大值（没有就用 190），HRrest 取 55（公开的成人常见值），
+// 阈值配速取近 90 天里 ≥5km 的最快配速（≈ 一小时全力，跑者常用代理）。
+function loadProfileOf(rows) {
+  const list = (Array.isArray(rows) ? rows : []).filter(Boolean)
+  let hrMax = 0
+  let thresholdPace = 0
+  list.forEach((a) => {
+    const m = Number(a.max_hr) || 0
+    if (m > hrMax) hrMax = m
+    const km = Number(a.distance_km) || 0
+    const pace = Number(a.pace_s_per_km) || 0
+    if (km >= 5 && pace > 0 && (thresholdPace === 0 || pace < thresholdPace)) thresholdPace = pace
+  })
+  return { hrMax: hrMax > 120 ? hrMax : 190, hrRest: 55, thresholdPace: thresholdPace || 300 }
+}
+
+function loadOf(a, kind, prof) {
+  const mi = a ? (Number(a.train_load) || 0) : 0
+  const p = prof || { hrMax: 190, hrRest: 55, thresholdPace: 300 }
+  if (kind === 'trimp') {
+    const dur = Number(a && a.duration_s) || 0
+    const hr = Number(a && a.avg_hr) || 0
+    const span = p.hrMax - p.hrRest
+    if (!dur || !hr || span <= 10) return mi
+    const d = Math.min(1, Math.max(0, (hr - p.hrRest) / span))
+    return Math.round((dur / 60) * d * 0.64 * Math.exp(1.92 * d))
+  }
+  if (kind === 'rtss') {
+    const dur = Number(a && a.duration_s) || 0
+    const pace = Number(a && a.pace_s_per_km) || 0
+    if (!dur || !pace || !p.thresholdPace) return mi
+    const IF = p.thresholdPace / pace
+    return Math.round((dur / 3600) * IF * IF * 100)
+  }
+  return mi
+}
+
+// 返回新数组：train_load 换成所选口径的值，另带 load_kind 供 UI 标注来源。
+function withLoadMetric(rows, kind, prof) {
+  const k = kind === 'trimp' || kind === 'rtss' ? kind : 'mi'
+  if (k === 'mi') return Array.isArray(rows) ? rows : []
+  return (Array.isArray(rows) ? rows : []).map((a) => Object.assign({}, a, {
+    train_load: loadOf(a, k, prof),
+    load_kind: k,
+  }))
+}
+
+// 有氧解耦（Pa:Hr，Friel）：把一次课按时间对半分，比较两半的「心率 ÷ 速度」比值。
+// 用每公里分段近似——splits 里每段距离基本相同，所以速度比 = 段均时长之反比。
+// |pct| > 5% 表示后半段明显更「贵」，说明强度高于有氧阈；配速或心率缺失时返回 null。
+function decouplingOf(splits) {
+  const list = (Array.isArray(splits) ? splits : [])
+    .filter((s) => s && Number(s.sec) > 0 && Number(s.avg_hr) > 0)
+  if (list.length < 4) return null
+  const half = Math.floor(list.length / 2)
+  const a1 = list.slice(0, half)
+  const a2 = list.slice(list.length - half)
+  const mean = (arr, f) => arr.reduce((s, x) => s + Number(f(x)), 0) / arr.length
+  const hr1 = mean(a1, (x) => x.avg_hr)
+  const hr2 = mean(a2, (x) => x.avg_hr)
+  const p1 = mean(a1, (x) => x.sec)
+  const p2 = mean(a2, (x) => x.sec)
+  if (!hr1 || !hr2 || !p1 || !p2) return null
+  // 心率 ÷ 速度 = 心率 × 配速（配速越大速度越小）
+  const pct = ((hr2 * p2) / (hr1 * p1) - 1) * 100
+  const clamped = Math.max(-30, Math.min(30, pct))
+  return {
+    pct: Math.round(clamped * 10) / 10,
+    verdict: clamped > 5 ? '高于有氧阈' : clamped > 3 ? '临界' : '有氧内',
+    tone: clamped > 5 ? 'warn' : clamped > 3 ? 'muted' : 'ok',
+    n: list.length,
+  }
+}
+
 function trainingModel(acts, opts) {
   const o = opts || {}
   const now = o.today ? new Date(o.today) : new Date()
@@ -800,6 +899,8 @@ function trainingModel(acts, opts) {
   // 体能与疲劳：按天把训练负荷做指数衰减（Strava 的 Fitness & Freshness 用同一套口径）。
   // CTL 时间常数 42 天 = 长期体能，ATL 7 天 = 短期疲劳，两者之差即「状态」；
   // 逐日递推而不是取平均，才会像曲线那样缓升缓降。
+  // 预热：只跑 84 天会让第一天从 0 起算，长期训练的体能被系统性低估（Elevate/GC 都是
+  // 用自己的全部历史做递推）。这里从最早的记录开始算，最多回溯 365 天，只截最后 84 天给图。
   const fitDays = 84
   const loadByDay = {}
   list.forEach((a) => {
@@ -807,25 +908,72 @@ function trainingModel(acts, opts) {
     loadByDay[a.date] = (loadByDay[a.date] || 0) + d
   })
   const dayKey = (i) => new Date(Date.parse(today + 'T00:00:00Z') - i * 86400000).toISOString().slice(0, 10)
+  let oldest = 0
+  list.forEach((a) => {
+    const idx = dayIndex(a.date, today)
+    if (idx !== null && idx > oldest) oldest = idx
+  })
+  const warmDays = Math.min(365, Math.max(fitDays, oldest + 1))
   let ctlRun = 0
   let atlRun = 0
-  const ctlArr = []
-  const atlArr = []
-  for (let i = fitDays - 1; i >= 0; i--) {
+  const ctlAll = []
+  const atlAll = []
+  // 增益用 1−e^(−1/T) 而不是 1/T：Elevate（fitness.service.ts）与 GoldenCheetah（PMCData.cpp）
+  // 都是这个形式，单步差 1.2%，连续递推会放大成可见差异——同口径才方便和别的工具对数。
+  const K_CTL = 1 - Math.exp(-1 / 42)
+  const K_ATL = 1 - Math.exp(-1 / 7)
+  for (let i = warmDays - 1; i >= 0; i--) {
     const d = loadByDay[dayKey(i)] || 0
-    ctlRun += (d - ctlRun) / 42
-    atlRun += (d - atlRun) / 7
-    ctlArr.push(ctlRun)
-    atlArr.push(atlRun)
+    ctlRun += (d - ctlRun) * K_CTL
+    atlRun += (d - atlRun) * K_ATL
+    ctlAll.push(ctlRun)
+    atlAll.push(atlRun)
   }
+  // 展示窗口：有记录以来（至少 28 天、最多 84 天）。数据只有一个月时，
+  // 强行画 84 天会有大半张图贴在 0 上——那不是信息，是空白。
+  const spanDays = Math.min(fitDays, Math.max(28, oldest + 1))
+  const ctlArr = ctlAll.slice(-spanDays)
+  const atlArr = atlAll.slice(-spanDays)
   const form = ctlRun - atlRun
+
+  // 荷升（ramp rate）：7 天内 CTL 的净变化。业界常用「每周不超过 5–8 点」当加量红线，
+  // 这里只报数并标方向，不替用户下结论。
+  const ramp7 = ctlArr.length > 7 ? ctlRun - ctlArr[ctlArr.length - 8] : null
+
+  // 单调性 / 压力（Foster）：把最近 7 天的日负荷做「均值 ÷ 标准差」，
+  // 再乘周负荷得到 strain。同样是「量够但每天都一样」的报警器。
+  const last7 = []
+  for (let i = 6; i >= 0; i--) last7.push(loadByDay[dayKey(i)] || 0)
+  const l7mean = last7.reduce((s, v) => s + v, 0) / 7
+  const l7var = last7.reduce((s, v) => s + (v - l7mean) ** 2, 0) / 7
+  const l7sd = Math.sqrt(l7var)
+  const monotony = l7sd < 0.5 ? null : l7mean / l7sd
+  const strain = monotony === null ? null : l7mean * 7 * monotony
+
+  // 状态分带（阈值取自 Elevate 的 TrainingZone，与 GoldenCheetah 的 TSB 同义）
+  const formZone = formZoneOf(form)
+
   const fit = {
     ctl: ctlArr,
     atl: atlArr,
     ctlNow: ctlRun,
     atlNow: atlRun,
     form,
-    label: form > 20 ? '状态偏轻松' : form > -10 ? '适合训练' : form > -30 ? '疲劳偏高' : '该减量了',
+    formZone,
+    ramp7,
+    monotony,
+    strain,
+    span: spanDays,
+    label: formZone.label,
+    labelHint: formZone.hint,
+  }
+
+  // 两条「加量节奏」告警，只在越界时出现，正常时不打扰。
+  if (ramp7 !== null && ramp7 > 8) {
+    flags.push({ tone: 'warn', text: '体能 7 天涨了 ' + ramp7.toFixed(1) + ' 点（常见红线 +5～8）：加量偏快，下一周建议压平。' })
+  }
+  if (monotony !== null && monotony > 2.5) {
+    flags.push({ tone: 'warn', text: '近 7 天单调性 ' + monotony.toFixed(1) + '（>2.5 偏高）：每天负荷太接近，安排一次明确的轻/重对比更好。' })
   }
 
   return {
@@ -859,6 +1007,9 @@ function dualTrend(ctl, atl, opts) {
   const W = o.w || 320
   const H = o.h || 56
   const pad = 3
+  const bandH = 4
+  const bandGap = 3
+  const plotH = H - pad * 2 - bandH - bandGap
   const a = Array.isArray(ctl) ? ctl : []
   const b = Array.isArray(atl) ? atl : []
   if (a.length < 2 || b.length < 2) return null
@@ -867,19 +1018,44 @@ function dualTrend(ctl, atl, opts) {
   const min = Math.min.apply(null, all.concat([0]))
   const span = max - min || 1
   const px = (i, n) => pad + (i / Math.max(1, n - 1)) * (W - pad * 2)
-  const py = (v) => H - pad - ((v - min) / span) * (H - pad * 2)
+  // 曲线区域给底部色带让出 bandH + bandGap，避免零负荷那段正好被色带盖住
+  const py = (v) => pad + plotH - ((v - min) / span) * plotH
   const poly = (arr) => arr.map((v, i) => px(i, arr.length).toFixed(1) + ',' + py(v).toFixed(1)).join(' ')
+  // 状态色带：把每天 form = CTL − ATL 落在哪一档画成一条 4px 的彩带（Elevate 用它标 zone）。
+  // 与两条曲线共用 x 轴，回答「这段时间是新鲜、最佳，还是已经过度负荷」。
+  const zoneColor = (f) => (f <= -30 ? C.err : f <= -10 ? C.ok : f <= 5 ? C.faint : f <= 25 ? C.ok : C.warn)
+  const n = Math.min(a.length, b.length)
+  const colW = (W - pad * 2) / Math.max(1, n)
+  const bandCells = []
+  for (let i = 0; i < n; i++) {
+    bandCells.push(h('rect', {
+      key: i,
+      x: (pad + i * colW).toFixed(2),
+      y: H - pad - bandH,
+      width: Math.max(1, colW + 0.4).toFixed(2),
+      height: bandH,
+      rx: 0.5,
+      fill: zoneColor(a[i] - b[i]),
+      opacity: 0.8,
+    }))
+  }
   return h('svg', {
     viewBox: '0 0 ' + W + ' ' + H,
+    // width/height 属性决定内在比例（缺了这两个，Chromium 会给零高度，下面的标签会压到曲线上）
     width: W,
     height: H,
     role: 'img',
     'aria-label': o.aria || '体能与疲劳曲线',
     className: 'mf-trend',
+    // 窄面板铺满，宽面板最多长到自然宽 W 并居中：超过自然宽会等比放大，10px 轴标会变成 20px
+    style: { display: 'block', width: '100%', maxWidth: W, height: 'auto', aspectRatio: W + ' / ' + H, margin: '0 auto' },
   },
+    h('g', null, bandCells),
     h('polyline', { points: poly(b), fill: 'none', stroke: C.faint, strokeWidth: 1.4, strokeDasharray: '3 3' }),
     h('polyline', { points: poly(a), fill: 'none', stroke: C.accentLine, strokeWidth: 2, strokeLinejoin: 'round' }))
 }
+
+const PANEL_MAX_W = 720
 
 /* 历史模型：近 12 周日历热力格 + 本周 vs 上周 + 个人最佳。
    参考 Strava / Garmin Connect 的「活动日历 + 个人纪录」两块，口径写在每个 tooltip 里。 */
@@ -1376,8 +1552,12 @@ function kmProfileModel(gps, opts) {
         border: 1px solid var(--mf-border-strong);
         border-radius: var(--mf-r-lg); box-shadow: var(--mf-shadow);
         z-index: 60; font-size: var(--mf-fs-3);
-        animation: mf-panel-in 220ms cubic-bezier(.16, 1, .3, 1);
+        /* 入场动画只在「刚挂载」那一小段存在（.is-enter 由 JS 在 animationend 后摘掉）。
+           以前把 animation 常驻在 .mf-panel 上、拖拽时用 animation:none 临时压住，
+           松手摘掉那个类时动画会从 0 重播一次 —— 这就是"松手闪一下"的真正来源。 */
+        container-type: inline-size;
       }
+      .mf-panel.is-enter { animation: mf-panel-in 220ms cubic-bezier(.16, 1, .3, 1) both; }
       @keyframes mf-panel-in {
         from { opacity: 0; transform: translateX(14px); }
         to { opacity: 1; transform: none; }
@@ -1403,13 +1583,15 @@ function kmProfileModel(gps, opts) {
         border-radius: 0 0 0 2px; opacity: .55; transition: opacity .15s ease;
       }
       .mf-panel__grip.is-sw:hover::after { opacity: 1; }
-      /* contain 常驻：拖拽前后不切换，避免松手那一帧重新布局整页 */
+      /* contain 与容器查询常驻：拖拽前后不切换任何影响布局的属性。
+         这里不再出现 animation，也没有 is-settling —— 松手只做一件事：把最终尺寸写进
+         同一个尺寸来源（内联 width/height），既不重播入场动画，也不触发二次重排。 */
       .mf-panel { contain: layout; }
-      .mf-panel.is-resizing, .mf-panel.is-settling {
-        animation: none; user-select: none;
-        will-change: width, height; transition: none !important;
+      .mf-panel.is-resizing {
+        user-select: none;
+        will-change: width, height;
+        transition: none !important;
       }
-      .mf-panel.is-resizing { contain: layout; }
       .mf-panel__body { overflow-anchor: none; }
       .mf-panel.is-resizing * { cursor: inherit !important; }
       .mf-panel__ident { display: flex; align-items: center; gap: 9px; min-width: 0; }
@@ -1492,6 +1674,16 @@ function kmProfileModel(gps, opts) {
       .mf-card__head { display: flex; align-items: baseline; gap: 8px; margin-bottom: 8px; flex-wrap: wrap; }
       .mf-card__title { font-size: var(--mf-fs-3); font-weight: 600; letter-spacing: .01em; color: var(--mf-text); }
       .mf-card__meta { font-size: var(--mf-fs-1); color: var(--mf-text-3); }
+/* 负荷口径切换：三个小胶囊，右对齐在卡片抬头 */
+.mf-loadpick { margin-left: auto; display: inline-flex; gap: 2px; padding: 2px; border: 1px solid var(--mf-border); border-radius: 7px; background: var(--mf-field); }
+.mf-loadpick__btn {
+  appearance: none; border: 0; background: transparent; color: var(--mf-text-3);
+  font: inherit; font-size: var(--mf-fs-1); line-height: 1; padding: 4px 7px; border-radius: 5px;
+  cursor: pointer; transition: background var(--mf-dur-1) var(--mf-ease), color var(--mf-dur-1) var(--mf-ease);
+}
+.mf-loadpick__btn:hover { color: var(--mf-text); background: var(--mf-surface-2); }
+.mf-loadpick__btn.is-on { background: var(--mf-surface); color: var(--mf-text); box-shadow: inset 0 0 0 1px var(--mf-border-strong); }
+.mf-loadpick__btn:focus-visible { outline: 2px solid var(--mf-accent); outline-offset: 1px; }
       .mf-card__meta.is-right { margin-left: auto; }
       .mf-card.is-focus { border-top-color: color-mix(in srgb, var(--mf-accent) 40%, var(--mf-border)); }
       .mf-card__foot { margin-top: 14px; padding-top: 12px; border-top: 1px solid var(--mf-border); }
@@ -1530,7 +1722,7 @@ function kmProfileModel(gps, opts) {
       .mf-kpis.is-3 .mf-kpi__sub { font-size: 10px; }
     .mf-kpis.is-4 { grid-template-columns: repeat(4, minmax(0, 1fr)); }
     @media (max-width: 560px) { .mf-kpis.is-4 { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
-    .mf-weeks { display: grid; grid-template-columns: repeat(8, minmax(0, 1fr)); gap: 4px; align-items: end; margin-top: 14px; }
+    .mf-weeks { display: grid; grid-template-columns: repeat(8, minmax(0, 1fr)); gap: 4px; align-items: end; margin-top: 14px; max-width: 560px; }
     .mf-weeks__col { display: flex; flex-direction: column; align-items: center; justify-content: flex-end; gap: 5px; }
     .mf-weeks__bar { flex: none; width: 100%; max-width: 16px; background: var(--mf-area); border-radius: 4px 4px 1px 1px; transition: background .15s; }
     .mf-weeks__col.is-now .mf-weeks__bar { background: var(--mf-accent); }
@@ -1539,7 +1731,7 @@ function kmProfileModel(gps, opts) {
     .mf-weeks__col.is-now .mf-weeks__lab { color: var(--mf-text-2); }
 
     /* 近 12 周日历热力格（Strava / GitHub 贡献图那一路）：列=周，行=周一到周日 */
-    .mf-heat { display: flex; gap: 3px; margin: 12px 0 4px; align-items: flex-start; }
+    .mf-heat { display: flex; gap: 3px; margin: 12px auto 4px; align-items: flex-start; width: max-content; max-width: 100%; }
     .mf-heat__col { display: flex; flex-direction: column; gap: 3px; flex: none; }
     .mf-heat__cell { display: block; width: 12px; height: 12px; border-radius: 2px; background: rgba(127,127,127,.20); }
     .mf-heat__cell.is-hit { background: var(--mf-accent); }
@@ -1571,6 +1763,11 @@ function kmProfileModel(gps, opts) {
         border: 1px solid var(--mf-border); border-radius: 999px; padding: 0 7px;
         white-space: nowrap; font-variant-numeric: tabular-nums;
       }
+      /* 带语义的标签（状态分带用）：只换字色与描边，不填充，避免和数字抢注意力 */
+      .mf-tag[data-tone='ok'] { color: var(--mf-ok); border-color: color-mix(in srgb, var(--mf-ok) 45%, transparent); }
+      .mf-tag[data-tone='warn'] { color: var(--mf-warn); border-color: color-mix(in srgb, var(--mf-warn) 45%, transparent); }
+      .mf-tag[data-tone='danger'] { color: var(--mf-err); border-color: color-mix(in srgb, var(--mf-err) 45%, transparent); }
+      .mf-tag[data-tone='muted'] { color: var(--mf-text-3); }
 
       /* ── 表格 ─────────────────────────────────────────────────────────── */
       .mf-tablewrap {
@@ -1601,6 +1798,42 @@ function kmProfileModel(gps, opts) {
       .mf-table tbody tr.mf-row[aria-expanded="true"] td:first-child { box-shadow: inset 1px 0 0 var(--mf-accent); }
       .mf-table tbody tr.mf-row:focus-visible { outline: 1px solid var(--mf-focus); outline-offset: -1px; }
       .mf-table tbody tr + tr td { border-top: 1px solid var(--mf-border); }
+      /* ── 宽窄自适应 ────────────────────────────────────────────────────────
+         面板能被拖宽，布局就得跟着容器宽度走，而不是把固定两列硬拉伸。
+         用容器查询（@container）而不是媒体查询：面板宽度和窗口宽度是两件事，
+         窗口 1600px 时面板仍可能只有 400px。判据是 .mf-panel 的 container-type。 */
+      @container (min-width: 620px) {
+        .mf-panel__body { padding: 12px 20px 24px; }
+        .mf-kpis:not(.is-3):not(.is-4) { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+        .mf-note, .mf-kv { max-width: 76ch; }
+      }
+      @container (min-width: 780px) {
+        .mf-panel__body { padding: 14px 24px 26px; }
+        .mf-kpis:not(.is-3):not(.is-4) { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+        /* 宽面板下把表格交回内容决定列宽：固定百分比会把数字列拉得过宽、日期列挤扁 */
+        .mf-table { table-layout: auto; }
+        .mf-table th:nth-child(1) { width: 22%; }
+        .mf-table th:nth-child(6) { width: auto; }
+        .mf-table td { padding: 8px 10px; }
+      }
+      /* 宽面板（>=820）：内容不再跟着面板一路拉满，收成一条居中的阅读列；
+         曲线/柱状条居中限宽，否则 1200px 宽时折线贴左半边、右侧空一大片 */
+      @container (min-width: 820px) {
+        /* 拉宽后内容不再跟着无限拉伸：收成一条 860 的居中列，两侧留白是设计的一部分；
+           图表保持自然宽居中，避免等比放大把轴标撑到 20px、折线铺满 1200 宽 */
+        .mf-panel__body { max-width: 860px; margin-inline: auto; }
+        .mf-weeks { max-width: 560px; margin-inline: auto; }
+        .mf-heat { margin-inline: auto; }
+      }
+      @container (max-width: 430px) {
+        .mf-panel__body { padding: 8px 10px 18px; }
+        .mf-panel__head { padding: 11px 10px 11px 12px; }
+        .mf-kpi__value { font-size: 18px; }
+        .mf-table th:nth-child(6) { width: 22%; }
+      }
+      @media (prefers-reduced-motion: reduce) {
+        .mf-panel.is-enter { animation: none; }
+      }
       .mf-caret { color: var(--mf-text-3); margin-right: 5px; display: inline-flex; vertical-align: -1px; transition: transform 140ms ease; }
       .mf-row[aria-expanded="true"] .mf-caret { transform: rotate(90deg); color: var(--mf-text-2); }
       .mf-detail td { padding: 12px; background: var(--mf-surface-2); white-space: normal; }
@@ -1872,7 +2105,7 @@ function kmProfileModel(gps, opts) {
             title: '本周 vs 4 周前（' + eff.ref.week + ' → ' + eff.now.week + '）的中位 EF',
           }, (delta >= 0 ? '+' : '') + delta + '%')),
         h(Sparkline, {
-          cfg: buildChart(eff.weeks.map((w, i) => ({ x: i, y: w.ef })), { w: 320, h: 56 }),
+          cfg: buildChart(eff.weeks.map((w, i) => ({ x: i, y: w.ef })), { w: 560, h: 72 }),
           color: C.accent,
           maxLabel: '最高 ' + eff.max.toFixed(2),
           minLabel: '最低 ' + eff.min.toFixed(2),
@@ -1902,7 +2135,9 @@ function kmProfileModel(gps, opts) {
         height: cfg.H,
         role: 'img',
         'aria-label': props.aria,
-        style: { display: 'block', width: '100%', maxWidth: cfg.W, height: 'auto', overflow: 'visible' },
+        className: 'mf-spark',
+        style: { display: 'block', width: '100%', maxWidth: cfg.W, height: 'auto',
+          aspectRatio: cfg.W + ' / ' + cfg.H, margin: '0 auto', overflow: 'visible' },
       },
         h('title', null, props.aria),
         area ? h('path', { d: area, fill: props.color, opacity: 0.16, stroke: 'none' }) : null,
@@ -2030,7 +2265,10 @@ function kmProfileModel(gps, opts) {
       const [sortDir, setSortDir] = useState('desc')
       const [visibleCount, setVisibleCount] = useState(60)
       // 面板可拖拽缩放：宽高存 localStorage；面板贴右边，改宽度用【左边缘】，改高度用下边缘，左下角两者一起。
-      const [panelSize, setPanelSize] = useState(() => {
+      // 尺寸故意不进 React state：进 state 的话松手 setState 要把整棵面板（几十行表格 + 两张图）
+      // 重渲染一遍，即使 DOM 不变也会占住那一帧，主观上就是"松手卡一下"。
+      // 现在它只是一个 ref + 内联样式，松手没有 React 工作。
+      const panelSizeRef = useRef((() => {
         try {
           const raw = JSON.parse(localStorage.getItem('mifit.panelSize') || 'null')
           if (raw && isFinite(raw.w) && isFinite(raw.h)) {
@@ -2038,9 +2276,28 @@ function kmProfileModel(gps, opts) {
           }
         } catch (e) { /* 隐私模式下读不到就用默认 */ }
         return { w: 468, h: 0 }
-      })
-      const panelSizeRef = useRef(panelSize)
+      })())
+      const panelElRef = useRef(null)
       const panelDrag = useRef(null)
+      // 尺寸只有一个写入点：内联 width/height。React 不再通过 style 参与宽高，
+      // 所以松手时不存在「state → 样式」的交接，也就没有默认值闪现的那一帧。
+      // 拖动期间再加一层 rAF 合并：pointermove 一帧会来好几次，逐次写 style 等于逐次重排。
+      const applyPanelSize = (el, size) => {
+        if (!el || !size || !isFinite(size.w)) return
+        el.style.width = Math.round(size.w) + 'px'
+        el.style.height = size.h ? Math.round(size.h) + 'px' : ''
+      }
+      // ref 回调在 commit 阶段同步跑（早于 paint），所以打开面板的第一帧就是存档尺寸，
+      // 不会先按 CSS 默认 468 画一帧再跳到 620。useCallback 固定引用，
+      // 否则每次渲染 React 都会先 null 再 el 重挂一次、入场动画跟着重播。
+      const attachPanel = useCallback((el) => {
+        panelElRef.current = el
+        if (!el) return
+        applyPanelSize(el, panelSizeRef.current)
+        // 入场动画只活 220ms：挂上 is-enter，animationend 就摘掉。
+        el.classList.add('is-enter')
+        el.addEventListener('animationend', () => el.classList.remove('is-enter'), { once: true })
+      }, [])
       const beginResize = (axis) => (ev) => {
         if (ev.button !== 0) return
         ev.preventDefault()
@@ -2058,18 +2315,12 @@ function kmProfileModel(gps, opts) {
         try { ev.currentTarget.setPointerCapture(ev.pointerId) } catch (e) { /* 老浏览器 */ }
         if (el) el.classList.add('is-resizing')
       }
-      // 拖动期间只写这一个节点的 inline style，不进 React 状态：
-      // 之前每帧 setState 会把整棵面板（表格几十行）重渲染一遍，表现为「拖一下闪一下」。
-      // 再加一层 rAF 合并：pointermove 一帧会来好几次，逐次写 style 等于逐次重排。
-      const applyPanelSize = (el, size) => {
-        if (!el || !size) return
-        el.style.width = size.w + 'px'
-        el.style.height = size.h ? size.h + 'px' : ''
-      }
       const moveResizeCore = (ev) => {
         const d = panelDrag.current
         if (!d) return
-        const maxW = Math.max(380, Math.min(960, window.innerWidth - 40))
+        // 设计宽度 720：再宽下去，纵向堆叠的卡片会被拉成大片空白（图表有自然宽度上限、
+      // 热力图与柱状图是定尺元素），观感立刻散掉；宁可在 720 停住也不让布局变形
+      const maxW = Math.max(380, Math.min(PANEL_MAX_W, window.innerWidth - 40))
         const maxH = Math.max(360, window.innerHeight - 72)
         const next = { w: panelSizeRef.current.w, h: panelSizeRef.current.h }
         // 左边缘往左拖 = 变宽（面板右边固定），所以是 w0 - dx
@@ -2092,32 +2343,22 @@ function kmProfileModel(gps, opts) {
           window.removeEventListener('pointerup', d.onUp, true)
           window.removeEventListener('pointercancel', d.onUp, true)
         } catch (e) { /* 忽略 */ }
-        // 顺序很重要：① 先把最终尺寸落成 DOM；② 再提交 state；③ 撤拖拽光标；
-        // ④ will-change 留到下一帧之后再撤。之前三步全在同一帧里做，浏览器要在同一帧
-        //    里「丢合成层 + 重排 + 重渲染」，松手就会闪一下。
         const finalSize = { w: panelSizeRef.current.w, h: panelSizeRef.current.h }
         const el = d.el
         if (el) {
-          applyPanelSize(el, finalSize)
-          el.classList.remove('is-resizing')
-          el.classList.add('is-settling')
+          applyPanelSize(el, finalSize)   // 落定最终尺寸（与拖动中同一个来源）
+          el.classList.remove('is-resizing')   // 只撤光标/命中限制，不碰动画
         }
-        setPanelSize(finalSize)
+
         try { localStorage.setItem('mifit.panelSize', JSON.stringify(finalSize)) } catch (e) { /* 隐私模式 */ }
-        if (el) {
-          const drop = () => { try { el.classList.remove('is-settling') } catch (e) { /* 已卸载 */ } }
-          requestAnimationFrame(() => requestAnimationFrame(() => {
-            // 期间又开了一次拖拽就别撤，交给下一次松手收尾
-            setTimeout(() => { if (!panelDrag.current) drop() }, 120)
-          }))
-        }
       }
       const moveResize = moveResizeCore
       const endResize = endResizeCore
       const resetPanelSize = () => {
         const next = { w: 468, h: 0 }
         panelSizeRef.current = next
-        setPanelSize(next)
+        applyPanelSize(panelElRef.current, next)
+
         try { localStorage.setItem('mifit.panelSize', JSON.stringify(next)) } catch (e) { /* 隐私模式 */ }
       }
 const [scrolled, setScrolled] = useState(0)      // 面板正文已滚动距离，>120 时显示「回到顶部」
@@ -3038,14 +3279,18 @@ const [scrolled, setScrolled] = useState(0)      // 面板正文已滚动距离�
       const online = !!(health && health.ok)
       const localCount = local.length
       const cloudCount = (snap && snap.activities) || rowsTotal || rows.length
-      const cloudSorted = sortByDate(rows, sortDir)
+      // 负荷口径：小米原始值 / TRIMP / rTSS（口径只影响展示与聚合，见 loadOf 注释）
+      const loadKind = prefs.loadMetric === 'trimp' || prefs.loadMetric === 'rtss' ? prefs.loadMetric : 'mi'
+      const prof = loadProfileOf(rows)
+      const rowsL = withLoadMetric(rows, loadKind, prof)
+      const cloudSorted = sortByDate(rowsL, sortDir)
       const cloudFiltered = filterByRange(cloudSorted, range)
         .filter((a) => typeFilter === 'all' || typeGroup(a && a.type) === typeFilter)
       const cloudView = cloudFiltered.slice(0, visibleCount)
       const localView = sortByDate(local, sortDir)
-      const tr = trainingModel(rows)
-      const hist = historyModel(rows)
-      const eff = efficiencyModel(rows)
+      const tr = trainingModel(rowsL)
+      const hist = historyModel(rowsL)
+      const eff = efficiencyModel(rowsL)
 
       // 胶囊本体：只显示「● 小米运动健康 · 8 分钟前」，条数一律不显示（用户要求），
       // 动作全部收进上拉菜单（像权限选择器那样）。
@@ -3394,6 +3639,8 @@ const [scrolled, setScrolled] = useState(0)      // 面板正文已滚动距离�
         // 每公里分段：只要这一课有 1 Hz GPS 轨迹就画出来（和有没有逐秒心率无关）。
         // App 里点开一条运动看到的每公里配速/心率就是这份，来源是导出包 GPX + 云端 1 分钟心率。
         const splitInfo = splitsSummary(d.splits)
+        // 有氧解耦（Pa:Hr）：前半 vs 后半的「心率 ÷ 速度」比值差，>5% 说明这次强度高于有氧阈。
+        const dec = decouplingOf(d.splits)
         // 海拔剖面：gps 来自同一个 /activity 响应，有 km_profile 才画（室内课没有）。
         const profileBlock = (d.gps && d.gps.available !== false && Array.isArray(d.gps.km_profile) && d.gps.km_profile.length)
           ? h(KmProfile, { gps: d.gps }) : null
@@ -3404,7 +3651,8 @@ const [scrolled, setScrolled] = useState(0)      // 面板正文已滚动距离�
               '每公里分段 · ' + splitInfo.n + ' 段'
               + (splitInfo.fast && splitInfo.slow && splitInfo.fast.pace_s !== splitInfo.slow.pace_s
                 ? '（最快 ' + fmtPace(splitInfo.fast.pace_s) + '/km，最慢 ' + fmtPace(splitInfo.slow.pace_s) + '/km）' : '')
-              + '。配速来自 1 Hz GPS 轨迹；分段心率来自云端 1 分钟序列（每公里 5–7 个点）。'),
+              + '。配速来自 1 Hz GPS 轨迹；分段心率来自云端 1 分钟序列（每公里 5–7 个点）。'
+              + (dec ? ' 有氧解耦 ' + dec.pct.toFixed(1) + '%（' + dec.verdict + '，Pa:Hr 前后半段比值）' : '')),
             h('div', { className: 'mf-tiles' },
               splitInfo.cards.map((c, i) => h('div', {
                 key: i,
@@ -3627,10 +3875,10 @@ const [scrolled, setScrolled] = useState(0)      // 面板正文已滚动距离�
         'aria-modal': 'true',
         'aria-label': '小米运动健康 数据面板',
         className: 'mf-panel',
-        // 只认宽；高度为 0 时保持「撑满可用高度」的老行为，拖过底边才固定高度。
+        ref: attachPanel,
+        // 宽高由 applyPanelSize 直接写内联样式（唯一来源），这里只留视口上限。
+        // 一旦让 React style 也写 width/height，松手时两个来源交替生效，就会闪。
         style: {
-          width: panelSize.w,
-          height: panelSize.h ? panelSize.h : undefined,
           maxWidth: 'calc(100vw - 24px)',
           maxHeight: 'calc(100vh - 64px)',
         },
@@ -3877,14 +4125,26 @@ const [scrolled, setScrolled] = useState(0)      // 面板正文已滚动距离�
           h('div', { className: 'mf-card__head' },
             h('strong', null, '训练'),
             h('span', { className: 'mf-card__meta' }, '本周 vs 近四周 · 负荷比 ACWR · 强度分布'),
+            h('div', { className: 'mf-loadpick', role: 'group', 'aria-label': '负荷口径' },
+              LOAD_METRICS.map((m) => h('button', {
+                key: m.id,
+                type: 'button',
+                className: 'mf-loadpick__btn' + (loadKind === m.id ? ' is-on' : ''),
+                'aria-pressed': loadKind === m.id ? 'true' : 'false',
+                title: m.hint,
+                onClick: () => setPref('loadMetric', m.id),
+              }, m.label))),
           ),
           h('div', { className: 'mf-kpis is-4' },
             statCell('本周跑量', tr.w.km.toFixed(1) + ' km',
               '目标 ' + tr.target[0] + '–' + tr.target[1] + ' · ' + tr.w.n + ' 次',
               '最近 7 天（含今天）的距离合计'),
-            statCell('本周负荷', String(Math.round(tr.w.load)),
+            statCell('本周负荷' + (loadKind === 'mi' ? '' : '（' + (LOAD_METRICS.find((m) => m.id === loadKind) || {}).label + '）'),
+              String(Math.round(tr.w.load)),
               '4 周均 ' + Math.round(tr.avgLoad) + ' · 上周 ' + Math.round(tr.prev[0].load),
-              '小米每条运动自带的 train_load 之和；越大越累，跨周比较才有效'),
+              loadKind === 'mi'
+                ? '小米每条运动自带的 train_load 之和；越大越累，跨周比较才有效'
+                : '按所选口径重算的负荷之和（见卡片右上的口径切换）；换口径后只与本口径的历史比较'),
             statCell('ACWR', tr.acwr === null ? '—' : tr.acwr.toFixed(2),
               tr.acwr === null ? '样本不足' : (tr.acwrKnown ? '7 天 : 28 天日均' : '28 天不足 6 次，仅供参考'),
               '急性:慢性负荷比。0.8–1.3 是常见舒适区，>1.5 受伤风险上升'),
@@ -3905,14 +4165,31 @@ const [scrolled, setScrolled] = useState(0)      // 面板正文已滚动距离�
           h('div', { className: 'mf-card__foot' },
             h('div', {
               className: 'mf-card__title',
-              title: '按天把 train_load 做指数衰减：体能 CTL 时间常数 42 天，疲劳 ATL 7 天，状态 = 体能 − 疲劳。实线体能、虚线疲劳',
-            }, '体能与疲劳 · 84 天'),
-            dualTrend(tr.fit.ctl, tr.fit.atl, { aria: '体能 84 天曲线（实线）与疲劳曲线（虚线）' }),
+              title: '按天把 train_load 做指数衰减：体能 CTL 时间常数 42 天，疲劳 ATL 7 天，状态 = 体能 − 疲劳。实线体能、虚线疲劳、底部彩带是每天的状态分带',
+            }, '体能与疲劳 · ' + tr.fit.span + ' 天'),
+            dualTrend(tr.fit.ctl, tr.fit.atl, { w: 560, h: 88, aria: '体能 84 天曲线（实线）、疲劳曲线（虚线）与状态色带' }),
             h('div', { className: 'mf-chips' },
               h('span', { className: 'mf-tag' }, '体能 ' + Math.round(tr.fit.ctlNow)),
               h('span', { className: 'mf-tag' }, '疲劳 ' + Math.round(tr.fit.atlNow)),
               h('span', { className: 'mf-tag' }, '状态 ' + (tr.fit.form >= 0 ? '+' : '') + Math.round(tr.fit.form)),
-              h('span', { className: 'mf-tag' }, tr.fit.label))),
+              h('span', {
+                className: 'mf-tag',
+                'data-tone': tr.fit.formZone.tone,
+                title: '状态分带：' + tr.fit.formZone.hint + '（阈值 −30 / −10 / 5 / 25，取自 Elevate）',
+              }, tr.fit.formZone.label)),
+            h('div', { className: 'mf-chips' },
+              h('span', {
+                className: 'mf-tag',
+                title: '荷升 = 7 天内体能（CTL）的净变化。常见的加量红线是每周 +5～8 点，超过就属于激进加量',
+              }, '荷升 ' + (tr.fit.ramp7 === null ? '—' : (tr.fit.ramp7 >= 0 ? '+' : '') + tr.fit.ramp7.toFixed(1) + '/周')),
+              h('span', {
+                className: 'mf-tag',
+                title: '单调性 = 7 天日负荷均值 ÷ 标准差（Foster）。>2 说明每天训练量太雷同，容易积累疲劳与伤病',
+              }, '单调性 ' + (tr.fit.monotony === null ? '—' : tr.fit.monotony.toFixed(1))),
+              h('span', {
+                className: 'mf-tag',
+                title: '压力 = 周负荷 × 单调性（Foster strain）。同一周量下，单调性越高，压力越大',
+              }, '压力 ' + (tr.fit.strain === null ? '—' : Math.round(tr.fit.strain))))),
           // 有氧效率趋势：跑量之外的另一条「练到了没有」的证据。
           eff.ok ? h(EfCard, { eff }) : null,
           tr.race ? h('div', { className: 'mf-card__foot' },
@@ -4327,7 +4604,8 @@ const [scrolled, setScrolled] = useState(0)      // 面板正文已滚动距离�
           filterByRange, sortByDate, seriesToSamples, buildChart, typeLabel,
           dayHrToPoints, stageTimeline, shiftDate, clockLabel, parseClock, trackPath,
           splitsSummary, kmProfileModel, gradeTone,
-          trainingModel, efficiencyModel, fmtHours,
+          trainingModel, efficiencyModel, formZoneOf, fmtHours,
+          loadProfileOf, loadOf, withLoadMetric, decouplingOf, LOAD_METRICS,
           historyModel, dualTrend,
       toCsv, dayCsv,
         }

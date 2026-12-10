@@ -107,6 +107,32 @@ check('周数上限 8 且按周升序', (() => {
 
 check('不足两周时 ok=false（不渲染）', P.efficiencyModel([efBase('2026-12-07', 360, 150)]).ok === false)
 
+// —— 状态分带（v1.8.0：阈值取自 Elevate 的 TrainingZone）——
+check('分带边界：-31 → 过度负荷', P.formZoneOf(-31).id === 'overload', P.formZoneOf(-31).label)
+check('分带边界：-30 → 过度负荷（与 Elevate 一致，取 ≤）', P.formZoneOf(-30).id === 'overload', P.formZoneOf(-30).label)
+check('分带边界：-29.9 → 最佳', P.formZoneOf(-29.9).id === 'optimal', P.formZoneOf(-29.9).label)
+check('分带边界：-10 → 最佳 / -9.9 → 中性', P.formZoneOf(-10).id === 'optimal' && P.formZoneOf(-9.9).id === 'neutral')
+check('分带边界：5 → 中性 / 5.1 → 新鲜', P.formZoneOf(5).id === 'neutral' && P.formZoneOf(5.1).id === 'fresh')
+check('分带边界：25 → 新鲜 / 25.1 → 减量过多', P.formZoneOf(25).id === 'fresh' && P.formZoneOf(25.1).id === 'transition')
+check('分带：非数字按 0 处理（中性）', P.formZoneOf(null).id === 'neutral' && P.formZoneOf('x').id === 'neutral')
+
+const mkAct = (date, load) => ({ date, train_load: load, distance_km: 6, duration_s: 2000 })
+const dayBack = (i) => new Date(Date.parse('2026-12-10T00:00:00Z') - i * 86400000).toISOString().slice(0, 10)
+
+const flat = P.trainingModel(Array.from({ length: 200 }, (_, i) => mkAct(dayBack(i), 50)), { today: '2026-12-10' }).fit
+check('长期恒定负荷：体能追上负荷、状态≈0 → 中性', flat.formZone.id === 'neutral' && Math.abs(flat.form) < 1, 'form=' + flat.form.toFixed(2))
+check('长期恒定负荷：7 天荷升≈0', Math.abs(flat.ramp7) < 1, String(flat.ramp7.toFixed(2)))
+check('恒定负荷：标准差为 0 时单调性/压力不给数', flat.monotony === null && flat.strain === null, 'mono=' + flat.monotony)
+
+const ramp = P.trainingModel(Array.from({ length: 28 }, (_, i) => mkAct(dayBack(i), i < 7 ? 120 : 20)), { today: '2026-12-10' }).fit
+check('陡增加量：荷升为正', ramp.ramp7 > 3, 'ramp=' + ramp.ramp7.toFixed(2))
+check('陡增加量：状态为负（疲劳压过体能）', ramp.form < 0, 'form=' + ramp.form.toFixed(2))
+check('陡增加量：落在过度负荷或最佳区间', ['overload', 'optimal'].indexOf(ramp.formZone.id) >= 0, ramp.formZone.id)
+
+const alt = P.trainingModel(Array.from({ length: 28 }, (_, i) => mkAct(dayBack(i), i % 2 ? 0 : 100)), { today: '2026-12-10' }).fit
+check('隔天练：单调性可算且 >1', alt.monotony !== null && alt.monotony > 1, 'mono=' + (alt.monotony === null ? 'null' : alt.monotony.toFixed(2)))
+check('隔天练：压力 = 周负荷 × 单调性（>0）', alt.strain !== null && alt.strain > 0, 'strain=' + alt.strain)
+
 const failed = results.filter((r) => !r[1])
 console.log('\n' + (failed.length ? 'FAILED (' + failed.length + ')' : 'ALL PASS (' + results.length + ')'))
 process.exit(failed.length ? 1 : 0)

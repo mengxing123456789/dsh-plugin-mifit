@@ -84,6 +84,11 @@ await sleep(900)
 const q = (sel) => w.document.querySelector(sel)
 const results = []
 const check = (name, ok, extra) => { results.push([name, ok]); console.log((ok ? 'PASS ' : 'FAIL ') + name + (extra ? '  ' + extra : '')) }
+// 设计宽度上限：面板再宽下去，纵向堆叠的卡片会被拉成大片空白（图有自然宽、热力图是定尺格子）
+const clientSrc = readFileSync(clientPath, 'utf8')
+check('PANEL_MAX_W 常量为 720，且缩放钳位用它（不允许无限拉伸）',
+  /const PANEL_MAX_W = 720/.test(clientSrc) && /Math\.min\(PANEL_MAX_W/.test(clientSrc))
+
 
 const chip = q('button[aria-controls="mifit-menu"]')
 check('胶囊渲染', !!chip)
@@ -146,25 +151,32 @@ await sleep(120)
 const p2b = q('.mf-panel')
 check('左边缘拖 40 → 宽 628，高不变 692', p2b.style.width === '628px' && p2b.style.height === '692px', p2b.style.width + ' / ' + p2b.style.height)
 
-// 松手不闪：撤 is-resizing 与撤 will-change 必须分帧，且整个过程尺寸不得变
+// 松手不闪：尺寸只有一个来源（内联），松手不做任何「交接」，也绝不重播入场动画
 {
   const q = (sel) => document.querySelector(sel)
-  const el0 = q('.mf-panel')
-  const before = el0 ? el0.style.width : ''
   const wg2 = q('.mf-panel__grip.is-w')
   fire(wg2, 'pointerdown', 802, 300)
   fire(wg2, 'pointermove', 772, 300)
-  const elUp = q('.mf-panel')
   fire(wg2, 'pointerup', 772, 300)
   const elNow = q('.mf-panel')
   check('松手瞬间撤掉 is-resizing（光标恢复）', !elNow.classList.contains('is-resizing'), elNow.className)
-  check('松手瞬间保留合成层 is-settling', elNow.classList.contains('is-settling'), elNow.className)
+  check('松手后不残留 is-settling（旧实现残留类）', !elNow.classList.contains('is-settling'), elNow.className)
   const savedW = (() => { try { return JSON.parse(localStorage.getItem('mifit.panelSize')).w } catch (e) { return null } })()
   check('松手瞬间宽度已是最终值（= 落盘的 w）', !!elNow.style.width && parseFloat(elNow.style.width) === savedW, elNow.style.width + ' vs ' + savedW)
   const wAtUp = elNow.style.width
+  check('拖动结束不留内联 transition（过渡交给 CSS，避免与松手同帧）', !elNow.style.transition, elNow.style.transition)
   await sleep(260)
-  check('两帧后撤掉 is-settling', !elNow.classList.contains('is-settling'), elNow.className)
-  check('撤合成层不改变尺寸', elNow.style.width === wAtUp, elNow.style.width + ' vs ' + wAtUp)
+  check('松手 260ms 后尺寸不变（没有补帧）', elNow.style.width === wAtUp, elNow.style.width + ' vs ' + wAtUp)
+}
+// 静态守卫：这两条是「松手闪一下」的根因，改了就得在这里看见
+{
+  const src = readFileSync(clientPath, 'utf8')
+  const baseRule = (src.match(/\.mf-panel \{[\s\S]*?\n      \}/) || [''])[0]
+  check('基础 .mf-panel 规则里不再常驻 animation', !!baseRule && !/(^|\n)\s*animation:/.test(baseRule), baseRule.split('\n').slice(0, 3).join(' '))
+  check('入场动画挪到 .is-enter', /\.mf-panel\.is-enter \{ animation: mf-panel-in/.test(src), '')
+  check('面板声明容器查询上下文', /container-type: inline-size/.test(src), '')
+  check('宽面板走容器查询重排', /@container \(min-width: 780px\)/.test(src), '')
+  check('松手逻辑里不再出现 is-settling', !/classList\.add\('is-settling'\)/.test(src), '')
 }
 
 // 双击左下角恢复默认

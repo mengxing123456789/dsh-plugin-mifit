@@ -175,16 +175,19 @@ for (let i = 0; i < 84; i++) {
   if (i % 7 !== 6) fitActs.push({ date: d, distance_km: 6, duration_s: 2100, train_load: 40 })
 }
 const trFit = pure.trainingModel(fitActs, { today: '2026-12-09' })
-check('训练模型带出体能/疲劳序列', !!(trFit.fit && trFit.fit.ctl.length === 84 && trFit.fit.atl.length === 84),
-  trFit.fit ? trFit.fit.ctl.length + '/' + trFit.fit.atl.length : 'no fit')
+check('训练模型带出体能/疲劳序列（窗口=有记录以来，28–84 天）',
+  !!(trFit.fit && trFit.fit.ctl.length === trFit.fit.span && trFit.fit.atl.length === trFit.fit.span
+    && trFit.fit.span >= 28 && trFit.fit.span <= 84),
+  trFit.fit ? trFit.fit.ctl.length + '/' + trFit.fit.atl.length + ' span=' + trFit.fit.span : 'no fit')
 check('稳态下疲劳高于体能（ATL 7 天收敛更快）', trFit.fit.atlNow > trFit.fit.ctlNow,
   trFit.fit.ctlNow.toFixed(1) + ' vs ' + trFit.fit.atlNow.toFixed(1))
 check('两条曲线都朝日均负荷 40 收敛', trFit.fit.ctlNow > 20 && trFit.fit.ctlNow < 40
   && trFit.fit.atlNow > 25 && trFit.fit.atlNow <= 41, trFit.fit.ctlNow.toFixed(1) + ' / ' + trFit.fit.atlNow.toFixed(1))
 check('状态 = 体能 − 疲劳', Math.abs(trFit.fit.form - (trFit.fit.ctlNow - trFit.fit.atlNow)) < 1e-9,
   trFit.fit.form.toFixed(1))
-check('体能曲线是缓升的（不是一条直线）', trFit.fit.ctl[0] < trFit.fit.ctl[83] - 1,
-  trFit.fit.ctl[0].toFixed(1) + ' → ' + trFit.fit.ctl[83].toFixed(1))
+check('体能曲线是缓升的（不是一条直线）',
+  trFit.fit.ctl[0] < trFit.fit.ctl[trFit.fit.ctl.length - 1] - 1,
+  trFit.fit.ctl[0].toFixed(1) + ' → ' + trFit.fit.ctl[trFit.fit.ctl.length - 1].toFixed(1))
 const fitHtml = renderToStaticMarkup(pure.dualTrend(trFit.fit.ctl, trFit.fit.atl, { aria: 'x' }))
 check('双曲线渲染出两条 polyline', (fitHtml.match(/<polyline/g) || []).length === 2)
 check('疲劳那条是虚线（stroke-dasharray）', fitHtml.includes('stroke-dasharray'))
