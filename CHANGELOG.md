@@ -2,6 +2,25 @@
 
 遵循 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/) 与[语义化版本](https://semver.org/lang/zh-CN/)。
 
+## [1.9.2] - 2026-12-11
+
+### Fixed
+- **11 个云端明细 key 全部停更**：审计发现 `steps / calories / intensity / spo2 / stress /
+  resting_heart_rate / vo2_max / training_load / vitality / valid_stand / single_heart_rate`
+  停在 2026-11-16/17——因为它们从来不在同步链路里，且拉取脚本每次整文件覆盖。
+- `pull_finest.py` 的 `do_key` / `do_daily` / `do_rhr` 改为与本地 CSV 合并（按时间列去重、新值覆盖），
+  用 30 天窗口刷新不会再截断 400 天历史。
+- `--all` 现在真的拉全部 **13** 个 key（之前只有 5 个）；`--only a,b,c` 支持逗号多选。
+
+### Added
+- `cloud_sync` 新增 `finest:others` 步骤：11 个明细 key 每 7 天自动刷新一次（30 天窗口 + 合并），
+  7 天内已刷新则跳过，不拖慢日常同步（实测同步仍为 19.7 s）。
+- `GET /cloud/finest` 新增 `others` 块：每个 key 的行数、最后日期、stale_hours，数据停更一眼可见。
+
+### Tests
+- 新增 `test_finest_merge.py` 19 条：老行保留 / 同时间点覆盖 / 排序 / 13 key 清单 / 每日表合并。
+- `test_cloud_sync_retry.py` 适配新增的 finest 步骤（10 条仍全过）。
+
 ## [1.9.1] - 2026-12-11
 
 ### Fixed

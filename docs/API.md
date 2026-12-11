@@ -112,6 +112,8 @@
 | GET | `/cloud/latest` | — | 最近一次运动 + 当天聚合 |
 | GET | `/cloud/day` | `date=YYYY-MM-DD` | `{ ok, heart: [[min, bpm]], sleep: { stages: [[startMin, endMin, stage]], totals }, restingHr, sessions }` |
 | GET | `/cloud/check` | — | 本机逐秒均值 × 云端聚合值对照（一致性校验） |
+| GET | `/cloud/finest` | — | 最细数据覆盖：`{ heart_rate: { last_date, points }, sleep: { last_night, nights }, others: { steps: { rows, last_date, stale_hours }, … } }`（others 覆盖 11 类明细） |
+| POST | `/cloud/finest` | `{ days, only, incremental }` | 补拉最细数据；`only` 支持逗号多选（如 `steps,spo2`），`--all` 对应全部 13 个 key |
 | POST | `/cloud/sync` | `{ mode: "auto" \| "full" }` | 同步；返回 `{ ok, steps: [{ step, rc }], seconds, msg }` |
 | POST | `/cloud/refresh` | — | 用 `passToken` 换 `serviceToken`；`{ ok, message }` |
 | POST | `/cloud/login` | `{ url }` / 粘贴回调 | 扫码登录 |

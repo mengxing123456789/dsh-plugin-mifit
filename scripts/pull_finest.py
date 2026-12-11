@@ -37,7 +37,7 @@ sys.path.insert(0, os.path.join(os.path.dirname(HERE), "service"))
 import mihlth as M  # noqa: E402
 from pull_hr_window import pull_window, report  # noqa: E402
 
-# 导出目录：MIFIT_EXPORT > MIFIT_HOME/athlete/日志/导出 > 当前目录/athlete/日志/导出
+
 def _export_dir() -> str:
     env = os.environ.get("MIFIT_EXPORT")
     if env:
@@ -56,6 +56,9 @@ WORK = os.path.join(EXPORT, "work")
 MINUTE_KEYS = ("steps", "calories", "intensity")
 # 每日粒度的 key：数据量小，拉全历史
 DAILY_KEYS = ("vo2_max", "training_load", "vitality", "valid_stand")
+# 云端全部 13 个可用 key（其余 67 个服务端返回空数组）
+ALL_KEYS = ("heart_rate", "resting_heart_rate", "sleep", "spo2", "stress",
+            "single_heart_rate") + MINUTE_KEYS + DAILY_KEYS
 
 
 def ensure(d):
@@ -154,6 +157,7 @@ def do_rhr(sess, days, sleep_s):
         dt = v.get("date_time") or t
         rows.append([ts2s(dt)[:10], ts2s(dt), bpm])
     p = os.path.join(OUT, "resting_heart_rate.csv")
+    rows = merge_rows(p, rows, (1,))
     n = write_csv(p, ["date", "time", "bpm"], rows)
     vals = [r[2] for r in rows if r[2]]
     print("  %d 行 → %s" % (n, p))
@@ -240,6 +244,7 @@ def do_key(sess, key, days, sleep_s):
                     extra = ""
         rows.append([ts2s(t), int(t), val, extra])
     p = os.path.join(OUT, "%s.csv" % key)
+    rows = merge_rows(p, rows, (0,))
     n = write_csv(p, ["time", "ts", "value", "extra"], rows)
     vals = [r[2] for r in rows if isinstance(r[2], (int, float))]
     print("  %d 行 → %s" % (n, p))
@@ -271,6 +276,7 @@ def do_daily(sess, key, days, sleep_s):
             lvl = ""
         rows.append([ts2s(t)[:10], ts2s(t), val, lvl])
     p = os.path.join(OUT, "%s.csv" % key)
+    rows = merge_rows(p, rows, (1,))
     n = write_csv(p, ["date", "time", "value", "level"], rows)
     vals = [r[2] for r in rows if isinstance(r[2], (int, float))]
     print("  %d 行 → %s" % (n, p))
@@ -302,11 +308,11 @@ def main(argv=None):
     ensure(OUT)
     result = {}
     if a.only:
-        todo = [a.only]
+        todo = [k.strip() for k in a.only.split(",") if k.strip()]
     elif a.extra:
         todo = list(MINUTE_KEYS) + list(DAILY_KEYS)
     elif a.all:
-        todo = ["heart_rate", "resting_heart_rate", "sleep", "spo2", "stress"]
+        todo = list(ALL_KEYS)
     else:
         todo = ["heart_rate"]
 
@@ -320,7 +326,7 @@ def main(argv=None):
         elif k in DAILY_KEYS:
             result[k] = do_daily(sess, k, a.days, a.sleep)
         else:
-            d = a.minute_days if k in MINUTE_KEYS else a.days
+            d = a.minute_days if (k in MINUTE_KEYS or k in ("spo2", "stress")) else a.days
             result[k] = do_key(sess, k, d, a.sleep)
 
     p = os.path.join(OUT, "_summary.json")

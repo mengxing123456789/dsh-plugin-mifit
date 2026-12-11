@@ -1949,6 +1949,28 @@ def finest_coverage():
             })
         except Exception:
             pass
+    # 其余 11 个 key 的覆盖（2026-12-11 审计：原来没人看，全部停更也没人知道）
+    others = {}
+    for k in ("steps", "calories", "intensity", "spo2", "stress", "vo2_max",
+              "training_load", "vitality", "valid_stand", "resting_heart_rate",
+              "single_heart_rate"):
+        fp = os.path.join(fine, k + ".csv")
+        item = {"exists": os.path.exists(fp)}
+        if item["exists"]:
+            try:
+                rows = _read_csv_rows(fp)
+                times = [r.get("time") or "" for r in rows]
+                stk = os.stat(fp)
+                item.update({
+                    "rows": len(rows),
+                    "last_date": max(times)[:10] if times else None,
+                    "mtime": int(stk.st_mtime),
+                    "stale_hours": round((time.time() - stk.st_mtime) / 3600.0, 1),
+                })
+            except Exception:
+                pass
+        others[k] = item
+    out["others"] = others
     return out
 
 
@@ -2318,6 +2340,46 @@ def cloud_sync():
             except Exception as e:  # noqa: BLE001
                 steps.append({"step": "finest:" + fkey, "rc": -1, "err": [_zh_reason(e)],
                               "elapsed_ms": 0, "hint": "单独重试 POST /cloud/finest"})
+
+        # 其余 11 个 key（步数/卡路里/强度/血氧/压力/静息心率/VO2max/负荷/活力/站立/点测心率）
+        # 原来根本不在同步链路里：2026-12-11 审计时全部停在 11-16/17。
+        # 每 7 天刷一次，窗口 30 天 + 本地合并，既补新数据又不截断更早的历史。
+        FINE_OTHERS = ("steps", "calories", "intensity", "spo2", "stress")
+        FINE_DAILY = ("vo2_max", "training_load", "vitality", "valid_stand",
+                      "resting_heart_rate", "single_heart_rate")
+        try:
+            stale = False
+            for k in FINE_OTHERS + FINE_DAILY:
+                p = os.path.join(_fine_dir(), k + ".csv")
+                if not os.path.exists(p) or (time.time() - os.path.getmtime(p)) > 7 * 86400:
+                    stale = True
+                    break
+            if not stale:
+                steps.append({"step": "finest:others", "rc": 0, "skipped": True,
+                              "elapsed_ms": 0,
+                              "hint": "11 个明细 key 都在 7 天内，跳过"})
+            else:
+                t1 = time.time()
+                fo = cloud_finest_pull(days=30, only=",".join(FINE_OTHERS + FINE_DAILY),
+                                       incremental=True)
+                ostep = {"step": "finest:others", "rc": 0 if fo.get("ok") else 1,
+                         "tail": (fo.get("tail") or [])[-3:],
+                         "elapsed_ms": int(float(fo.get("seconds") or 0) * 1000)}
+                if not fo.get("ok"):
+                    ostep["err"] = [fo.get("error") or "11 个明细 key 刷新失败"]
+                    ostep["hint"] = "单独重试 POST /cloud/finest only=steps,calories,intensity,spo2,stress"
+                steps.append(ostep)
+        except ServiceError as e:
+            if getattr(e, "code", "") == "missing_script":
+                steps.append({"step": "finest:others", "rc": 0, "skipped": True,
+                              "err": [], "elapsed_ms": 0,
+                              "hint": "未安装 scripts/pull_finest.py，已跳过明细 key"})
+            else:
+                steps.append({"step": "finest:others", "rc": -1, "err": [_zh_reason(e)],
+                              "elapsed_ms": 0, "hint": "单独重试 POST /cloud/finest"})
+        except Exception as e:  # noqa: BLE001
+            steps.append({"step": "finest:others", "rc": -1, "err": [_zh_reason(e)],
+                          "elapsed_ms": 0, "hint": "单独重试 POST /cloud/finest"})
 
         try:
             snap = cloud_snapshot()
