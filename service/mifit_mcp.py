@@ -1615,6 +1615,37 @@ _SYNC_LOCK = threading.Lock()   # 同一时刻只允许一次云端同步，防�
 _SYNC_LAST = {"ts": 0, "result": None}
 
 
+def _hard_relogin():
+    """跑一次 mihlth.py --refresh，重建 hlth 会话（连 cookie jar 一起换）。
+
+    为什么需要它：cloud_refresh() 只换 serviceToken/ssecurity 两个字段，
+    hlth 接口认的是会话 cookie（serviceToken/miothealth_serviceToken…）。
+    cookie 过期时，文件里 token 再新也照样 401 —— 2026-12-11 实测：
+    /cloud/refresh 报 ok，但 daily/raw/sport 三步全 401；跑一次 --refresh 后立刻全绿。
+    """
+    here = os.path.dirname(os.path.abspath(__file__))
+    script = os.path.join(here, "mihlth.py")
+    if not os.path.exists(script):
+        return {"ok": False, "message": "找不到 mihlth.py：%s" % script}
+    flags = getattr(subprocess, "CREATE_NO_WINDOW", 0x08000000) if os.name == "nt" else 0
+    sinfo = None
+    if os.name == "nt":
+        sinfo = subprocess.STARTUPINFO()
+        sinfo.dwFlags |= subprocess.STARTF_USESHOWWINDOW
+        sinfo.wShowWindow = 0
+    try:
+        p = subprocess.run([sys.executable, "-X", "utf8", script, "--refresh"],
+                           capture_output=True, text=True, encoding="utf-8",
+                           errors="replace", timeout=180,
+                           creationflags=flags, startupinfo=sinfo)
+    except Exception as e:  # noqa: BLE001
+        return {"ok": False, "message": "重建会话失败：%s" % _zh_reason(e)}
+    tail = [ln for ln in ((p.stdout or "") + (p.stderr or "")).splitlines() if ln.strip()][-3:]
+    return {"ok": p.returncode == 0, "message": "hlth 会话已重建" if p.returncode == 0
+            else "hlth 会话重建失败（rc=%s）" % p.returncode, "tail": tail}
+
+
+
 def _read_csv_rows(path):
     """读云端目录里的 CSV（utf-8-sig，保留原字符串；统计时再转 float）。"""
     if not os.path.exists(path):
@@ -1900,6 +1931,24 @@ def finest_coverage():
             "mtime": int(st.st_mtime),
             "stale_hours": round((time.time() - st.st_mtime) / 3600.0, 1),
         })
+    # 睡眠分期覆盖：客户端「这一天」用它说明「本地分期已补到哪晚」。
+    sp = os.path.join(fine, "sleep_nights_cloud.csv")
+    out["sleep"] = {"exists": os.path.exists(sp)}
+    if os.path.exists(sp):
+        try:
+            rows = [r for r in _read_csv_rows(sp) if r.get("night")]
+            nights = sorted({r["night"] for r in rows})
+            stp = os.stat(sp)
+            out["sleep"].update({
+                "first_night": nights[0] if nights else None,
+                "last_night": nights[-1] if nights else None,
+                "nights": len(nights),
+                "staged_nights": sum(1 for r in rows if str(r.get("stage_count") or "0") not in ("", "0")),
+                "mtime": int(stp.st_mtime),
+                "stale_hours": round((time.time() - stp.st_mtime) / 3600.0, 1),
+            })
+        except Exception:
+            pass
     return out
 
 
@@ -1939,13 +1988,25 @@ def cloud_finest_pull(days=14, only="heart_rate", incremental=True):
         raise ServiceError(500, "找不到 pull_finest.py",
                            "把它放到数据根的 scripts/，或用环境变量 MIFIT_PULL_SCRIPT 指过去；找过：%s"
                            % " | ".join(c for c in cands if c), "missing_script")
-    cmd = [sys.executable, "-X", "utf8", script, "--only", only, "--minute-days", str(days)]
+    cmd = [sys.executable, "-X", "utf8", script, "--only", only,
+           "--days", str(days), "--minute-days", str(days)]
     if incremental:
         cmd.append("--incremental")
     t0 = time.time()
+    flags = getattr(subprocess, "CREATE_NO_WINDOW", 0x08000000) if os.name == "nt" else 0
+    sinfo = None
+    if os.name == "nt":
+        sinfo = subprocess.STARTUPINFO()
+        sinfo.dwFlags |= subprocess.STARTF_USESHOWWINDOW
+        sinfo.wShowWindow = 0
     try:
+        child_env = dict(os.environ)
+        # 供插件自带的 scripts/pull_finest.py 定位数据根（优先于当前工作目录）
+        child_env["MIFIT_EXPORT"] = os.path.dirname(os.path.abspath(ML.OUT_DEFAULT))
+        child_env["MIFIT_HOME"] = os.path.dirname(os.path.dirname(os.path.dirname(child_env["MIFIT_EXPORT"])))
         p = subprocess.run(cmd, capture_output=True, text=True, encoding="utf-8",
-                           errors="replace", timeout=900)
+                           errors="replace", timeout=900, env=child_env,
+                           creationflags=flags, startupinfo=sinfo)
     except subprocess.TimeoutExpired:
         raise ServiceError(504, "补拉超时（>15 分钟）", "云端限速或网络慢，稍后再试", "timeout")
     text = ((p.stdout or "") + "\n" + (p.stderr or "")).strip()
@@ -2217,7 +2278,10 @@ def cloud_sync():
         auto_refresh = None
         bad401 = [s for s in steps if s.get("rc") != 0 and _is_401(s)]
         if bad401:
+            # 先做一次「硬续期」：mihlth.py --refresh 会重登并把 cookie jar 一起换掉。
+            # 只调 cloud_refresh() 不够——它只改 serviceToken 字段，旧 cookie 仍被判 401。
             auto_refresh = cloud_refresh()
+            hard = _hard_relogin()
             if auto_refresh.get("ok"):
                 retry_names = {s["step"] for s in bad401}
                 retry_jobs = [j for j in jobs if j[0] in retry_names]
@@ -2225,6 +2289,35 @@ def cloud_sync():
                     again = list(ex.map(_run, retry_jobs))
                 by_name = {s["step"]: s for s in again}
                 steps = [by_name.get(s["step"], s) for s in steps]
+            auto_refresh["hard"] = hard
+            if not hard.get("ok"):
+                auto_refresh["message"] = (auto_refresh.get("message") or "") + "；" + hard.get("message", "")
+        # 附加两步：补拉 1 分钟心率 + 睡眠分期（cloud_finest）。原三步不含它们，
+        # 导致 hr_1min 落后 1–2 天、睡眠分期停在导出包日期（2026-12-02 实测停更）。
+        # 增量模式只补本地最后一点之后的部分；任一失败只标记该步，不影响其他步。
+        for fkey, fdays, ftitle in (("heart_rate", 3, "心率 1 分钟"), ("sleep", 30, "睡眠分期")):
+            try:
+                fr = cloud_finest_pull(days=fdays, only=fkey, incremental=True)
+                fstep = {"step": "finest:" + fkey, "rc": 0 if fr.get("ok") else 1,
+                         "tail": (fr.get("tail") or [])[-3:],
+                         "elapsed_ms": int(float(fr.get("seconds") or 0) * 1000)}
+                if not fr.get("ok"):
+                    fstep["err"] = [fr.get("error") or (ftitle + " 失败")]
+                    fstep["hint"] = "单独重试 POST /cloud/finest；失败不影响其他步骤已落盘的数据"
+                steps.append(fstep)
+            except ServiceError as e:
+                if getattr(e, "code", "") == "missing_script":
+                    # 可移植性：别的机器没有 scripts/pull_finest.py 时跳过最细数据，
+                    # 不算失败（云端每日数据仍可用），也不要吓用户。
+                    steps.append({"step": "finest:" + fkey, "rc": 0, "skipped": True,
+                                  "err": [], "elapsed_ms": 0,
+                                  "hint": "未安装 scripts/pull_finest.py，已跳过最细数据（不影响其他步骤）"})
+                else:
+                    steps.append({"step": "finest:" + fkey, "rc": -1, "err": [_zh_reason(e)],
+                                  "elapsed_ms": 0, "hint": "单独重试 POST /cloud/finest"})
+            except Exception as e:  # noqa: BLE001
+                steps.append({"step": "finest:" + fkey, "rc": -1, "err": [_zh_reason(e)],
+                              "elapsed_ms": 0, "hint": "单独重试 POST /cloud/finest"})
 
         try:
             snap = cloud_snapshot()
@@ -2240,8 +2333,16 @@ def cloud_sync():
         if bad:
             snap["ok"] = False
             snap["message"] = "同步部分失败：%s" % ", ".join(s["step"] for s in bad)
-            snap["hint"] = ("token 已自动续期并重试过一次" if auto_refresh and auto_refresh.get("ok")
-                            else "看 steps 里的 err；单步失败不会清掉已有数据，可单独重试该步")
+            hard = (auto_refresh or {}).get("hard") or {}
+            err_text = " ".join(" ".join(s.get("err") or []) for s in bad).lower()
+            if hard and not hard.get("ok"):
+                snap["hint"] = ("自动续期没成功（%s）。点「云端登录」重新扫码，或先 POST /cloud/refresh 再试；"
+                                "已有 CSV 不会被这次失败覆盖" % (hard.get("message") or "未知原因"))
+            elif "token" in err_text or "401" in err_text:
+                snap["hint"] = "云端会话过期：先点「云端登录」重扫码；已有 CSV 不会被这次失败覆盖"
+            else:
+                snap["hint"] = ("token 已自动续期并重试过一次" if auto_refresh and auto_refresh.get("ok")
+                                else "看 steps 里的 err；单步失败不会清掉已有数据，可单独重试该步")
         _SYNC_LAST["ts"] = int(time.time())
         _SYNC_LAST["result"] = snap
         return snap

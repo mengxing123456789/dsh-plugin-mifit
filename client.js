@@ -2706,6 +2706,25 @@ const [scrolled, setScrolled] = useState(0)      // 面板正文已滚动距离�
         loadDay(dayDate)
       }, [dayDate, loadDay])
 
+      // 某晚没有分期时的一键补拉：只补睡眠（含 segment_details），通常十几秒。
+      const pullSleep = useCallback(async () => {
+        setBusy('补拉睡眠分期')
+        setBusyT0(Date.now())
+        try {
+          const out = await post('/cloud/finest', { days: 30, only: 'sleep', incremental: true })
+          if (out && out.ok) {
+            const c = out.coverage && out.coverage.sleep
+            setToast({ text: '睡眠分期已更新：' + (c && c.last_night ? '到 ' + c.last_night : '已更新') + '（' + out.seconds + 's）', kind: 'ok', at: Date.now() })
+          } else {
+            setToast({ text: '补拉失败：' + ((out && (out.error || out.hint)) || '未知原因'), kind: 'err', at: Date.now() })
+          }
+        } catch (e) {
+          setToast({ text: '补拉失败：' + errMsg(e), kind: 'err', at: Date.now() })
+        }
+        setBusy('')
+        loadDay(dayDate)
+      }, [dayDate, loadDay])
+
       useEffect(() => {
         if (!open || !dayDate) return
         loadDay(dayDate)
@@ -2933,11 +2952,12 @@ const [scrolled, setScrolled] = useState(0)      // 面板正文已滚动距离�
           // 优先报 stderr 那行（「HTTP Error 401: Unauthorized」这种才是原因），
           // tail 里多是「[session] userId=…」这类噪声，只在没有 stderr 时兜底。
           const line = first
-            ? ([].concat(first.err || []).filter(Boolean).slice(-1)[0]
-              || [].concat(first.tail || []).filter(Boolean).slice(-1)[0]
-              || '')
+            ? ([].concat(first.err || []).filter(Boolean).slice(-1)[0] || '')
             : ''
-          return line ? msg + '（' + String(line).trim().slice(0, 120) + '）' : msg
+          const bits = []
+          if (line && !/^\s*\[session\]/i.test(String(line))) bits.push(String(line).trim().slice(0, 80))
+          if (r.hint) bits.push(String(r.hint).replace(/；已有 CSV[^。]*。?\s*$/, '').trim().slice(0, 90))
+          return bits.length ? msg + ' —— ' + bits.join('；') : msg
         }
         const needRefresh = (r) => {
           if (!r) return false
@@ -4343,8 +4363,7 @@ const [scrolled, setScrolled] = useState(0)      // 面板正文已滚动距离�
                     h('i', { style: { opacity: p.opacity } }),
                     p.label + ' ' + Math.round(p.pct) + '%')))) : null,
 
-              tl ? h('div', { style: { marginBottom: 8 } },
-                h('div', { style: { color: C.dim, fontSize: 'var(--mf-fs-2)', marginBottom: 3 }, title: '按真实钟点定位；一天可能有多个 session（含午睡）' },
+              tl ? h('div', { style: { marginBottom: 8 } },                h('div', { style: { color: C.dim, fontSize: 'var(--mf-fs-2)', marginBottom: 3 }, title: '按真实钟点定位；一天可能有多个 session（含午睡）' },
                   '睡眠分期 · ' + tl.total_min + ' 分钟（' + tl.clock[0] + ' → ' + tl.clock[1] + '）'),
                 h('div', { style: { display: 'flex', height: 12, borderRadius: 4, overflow: 'hidden', marginBottom: 4, border: '1px solid ' + C.line } },
                   tl.items.map((x, i) => h('span', {
@@ -4354,8 +4373,13 @@ const [scrolled, setScrolled] = useState(0)      // 面板正文已滚动距离�
                 h('div', { style: { display: 'flex', gap: 10, flexWrap: 'wrap', fontSize: 'var(--mf-fs-2)' } },
                   tl.legend.map((x, i) => h('span', { key: i, style: { color: C.dim }, title: x.state + ' 共 ' + x.min + ' 分钟' },
                     h('span', { 'aria-hidden': 'true', style: { display: 'inline-block', width: 7, height: 7, borderRadius: 2, background: x.color, marginRight: 4 } }),
-                    x.state + ' ' + x.min + '′ · ' + x.pct + '%')))) : h('div', { style: { color: C.dim, marginBottom: 8 } },
-                '这一晚没有分期数据（只有总时长）。'),
+                    x.state + ' ' + x.min + '′ · ' + x.pct + '%')))) : h('div', { style: { color: C.dim, marginBottom: 8, lineHeight: 1.6 } },
+                '这一晚没有分期数据（云端只有总时长，没有 segment_details）。',
+                cov && cov.sleep && cov.sleep.last_night
+                  ? h('span', { style: { marginLeft: 6 } }, '本地分期已补到 ' + cov.sleep.last_night + '。')
+                  : null,
+                h('span', { style: { marginLeft: 6 } },
+                  btn('补拉最近 30 天分期', pullSleep, { small: true, title: '从云端拉最近 30 天的睡眠分期（含每段起止），通常 10~30 秒；不覆盖本地更早的数据' }))),
 
               h('div', { style: { display: 'flex', gap: 14, flexWrap: 'wrap', fontSize: 'var(--mf-fs-3)', marginBottom: acts.length ? 8 : 0 } },
                 h('span', { style: { color: C.dim } }, '静息心率 ',

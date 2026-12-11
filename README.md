@@ -109,7 +109,7 @@
 
 仓库里每个文件都是干什么的、为什么在这里：
 
-> 一句话边界：`index.js` 只跟 DSH 宿主和本机 Python 服务打交道，从不碰 React；`client.js` 只跟 `127.0.0.1:8788` 打交道，从不 spawn 进程；`scripts/` 是给你手动跑的外部工具，插件运行时不依赖它；`test_*.mjs` 只读源码不写文件；`docs/` 全是给人读的，改代码不必同步（除非改了路由/令牌/发布流程）。
+> 一句话边界：`index.js` 只跟 DSH 宿主和本机 Python 服务打交道，从不碰 React；`client.js` 只跟 `127.0.0.1:8788` 打交道，从不 spawn 进程；`scripts/` 里除 `pull_finest.py`（最细数据补拉，服务会调用）外都是给你手动跑的工具；`test_*.mjs` 只读源码不写文件；`docs/` 全是给人读的，改代码不必同步（除非改了路由/令牌/发布流程）。
 
 | 文件 | 作用 | 说明 |
 | --- | --- | --- |
@@ -132,6 +132,8 @@
 | `docs/images/architecture.svg` | README 顶部的架构图（手写 SVG，矢量，可缩放；同目录 `.png` 是 2× 栅格版，给不认 SVG 的阅读器） | 改进程/路由关系时同步重画 |
 | `scripts/mifit_autorecord.ps1` | 后台替你在 App 里点「记录」（`-Mode adb` 走 adb tap，`-Mode window` 给 Androws 窗口投鼠标消息，不抢焦点） | 1 Hz 序列只有点过记录才有；`-DryRun` 先看计划 |
 | `scripts/autorecord.json` | 上面脚本的配置模板（窗口标题 / 点击坐标 / adb 序列号） | 可选，不写就用参数或默认点 |
+| `scripts/pull_finest.py` | 云端「最细」数据补拉：1 分钟心率、睡眠分期（`--incremental` 增量；睡眠按夜合并，不会截断历史） | 插件自动调用时带 `MIFIT_EXPORT`；手动：`python scripts/pull_finest.py --only sleep --days 30 --incremental` |
+| `scripts/pull_hr_window.py` | 按时间窗口翻页的公共层（鉴权、限速、去重） | 被 `pull_finest.py` 导入，不单独运行 |
 | `CHANGELOG.md` | 每个版本做了什么（Keep a Changelog 格式） | Releases 正文直接抄这里 |
 | `selfcheck.mjs` | 端到端自检：路由结构、405/403、`no-store`、工作区编码、服务状态可观测 | 需要 DSH 在跑 |
 | `test_profile.mjs` | 海拔剖面模型与渲染（真数据 + 真组件）+ 等效平地配速 + 效率因子卡 | 32 条断言 |

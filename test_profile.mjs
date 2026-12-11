@@ -71,8 +71,14 @@ if (payloadPath) {
   dataSrc = 'payload ' + payloadPath
 } else if (!offline) {
   try {
-    const r = await realFetch('http://127.0.0.1:8788/activity?index=-1&detail=1', { signal: AbortSignal.timeout(1500) })
-    act = await r.json()
+    // 最新一节课不一定带 GPS（官方导出包停更后，新记录没有轨迹段）。
+    // 往前翻最多 12 节，取最近一节有 gps.available 的；都没有就用最新那节（会走 fixture 分支失败提醒）。
+    for (let back = 1; back <= 12; back += 1) {
+      const r = await realFetch('http://127.0.0.1:8788/activity?index=-' + back + '&detail=1', { signal: AbortSignal.timeout(1500) })
+      const one = await r.json()
+      if (one && one.gps && one.gps.available) { act = one; break }
+      if (back === 1) act = one
+    }
     dataSrc = 'live 127.0.0.1:8788'
   } catch (e) {
     console.log('live service unavailable (' + ((e.cause && e.cause.code) || e.name) + '), fallback to testdata/profile-sample.json')
