@@ -220,11 +220,18 @@ def splits(rec, max_km=60):
     return out
 
 
-def zones(rec):
+# 档案值：设备实测 HRmax = 190（fitness_user.db -> user_info_profile.record_max_hrm.hrm）
+# 分区必须用这个固定参照，不能用「本次最大心率」——否则轻松跑会把 155 当成 100%，
+# 报出「Z5 占 75%」这种自相矛盾的结论（2026-12-11 实测踩到）。
+REF_HRMAX = int(os.environ.get("MIFIT_HRMAX", "190") or 190)
+
+
+def zones(rec, ref=None):
     valid = _valid(rec.get("hr") or [], 40)
     if not valid:
         return None
-    mx = max(valid)
+    sess = max(valid)
+    mx = ref or REF_HRMAX or sess
     bands = [(0.0, 0.6), (0.6, 0.7), (0.7, 0.8), (0.8, 0.9), (0.9, 1.01)]
     names = ["Z1 <60%", "Z2 60-70%", "Z3 70-80%", "Z4 80-90%", "Z5 >90%"]
     res = {}
@@ -232,6 +239,11 @@ def zones(rec):
         cnt = sum(1 for x in valid if lo * mx <= x < hi * mx)
         res[nm] = {"sec": cnt, "pct": round(cnt * 100.0 / len(valid), 1)}
     res["ref_max_hr"] = mx
+    res["ref_kind"] = "hr_max_profile" if mx != sess else "session_max"
+    res["session_max_hr"] = sess
+    res["session_max_pct"] = round(sess * 100.0 / mx, 1)
+    res["avg_hr"] = int(round(sum(valid) / len(valid)))
+    res["avg_pct"] = round(sum(valid) / len(valid) * 100.0 / mx, 1)
     return res
 
 
@@ -1214,7 +1226,7 @@ def tool_summary(args):
         "avg_z4_z5_pct": round(sum(zvals) / len(zvals), 1) if zvals else None,
         "z4_z5_source": ("vhd 逐秒 %d 条" % len(zvals)) if zvals else None,
         "units": UNITS,
-        "note": ("z4_z5_pct 是以本次最大心率为参照的高强度时间占比，不是实验室乳酸阈值；"
+        "note": ("z4_z5_pct 以档案 HRmax=190 为固定参照（不是本次最大心率），是 >=80% HRmax 的时间占比，不是实验室乳酸阈值；"
                  "≥80% 说明这次基本都是质量强度，没有真正的轻松跑。km 为 Decimal 精确累加，未四舍五入。"),
     }
     if zerr:
@@ -1241,6 +1253,41 @@ def tool_refresh(args):
             "records_found": len(recs), "local_csv": target, "csv_rows": total,
             "scan_ms": _CACHE["scan_ms"], "authoritative_csv": CSV_PATH,
             "authoritative_rows": load_csv()[1]["rows"] if os.path.exists(CSV_PATH) else 0}
+
+
+_DETAILS_ALL = {"at": 0.0, "mtime": 0.0, "items": {}}
+
+
+def local_details_all(args=None):
+    """一次返回本机全部记录的明细（每公里分段 / 1 分钟心率 / 5 分钟心率段 / GPS 海拔）。
+
+    给前端「一次请求全量入库」用，避免逐条 /activity?detail=1 往返。
+    服务端缓存 5 分钟；VHD 文件 mtime 变化或 force=1 时重建。
+    """
+    args = args or {}
+    vhd = args.get("vhd")
+    recs, path = scan(vhd)
+    try:
+        mtime = os.path.getmtime(path)
+    except OSError:
+        mtime = 0.0
+    now = time.time()
+    cache = _DETAILS_ALL
+    if (not args.get("force")) and cache["items"] and abs(cache["mtime"] - mtime) < 1e-6 and now - cache["at"] < 300:
+        return {"ok": True, "cached": True, "count": len(cache["items"]),
+                "vhd": path, "items": cache["items"]}
+    rows, _ = vhd_rows(0)
+    items = {}
+    errors = 0
+    for r in rows:
+        key = "%s %s" % (r.get("date") or "", r.get("time") or "")
+        try:
+            items[key] = _with_detail(dict(r), vhd)
+        except Exception:  # noqa: BLE001
+            errors += 1
+    cache.update({"at": now, "mtime": mtime, "items": items})
+    return {"ok": True, "cached": False, "count": len(items), "errors": errors,
+            "vhd": path, "vhd_records": len(recs), "items": items}
 
 
 def tool_health(args):
@@ -2199,6 +2246,27 @@ def cloud_day(q):
                             "state": s.get("state")} for s in stages]
     out["sleep_stage_count"] = len(stages)
 
+    # 一夜可能分成多段（中途醒来再睡，后一段常常没有分期数据）。
+    # 只分期里那一段会严重低估总睡眠 —— 2026-12-13 实测：01:06-05:59(293min 有分期)
+    # + 07:00-09:39(159min 无分期) = 452min，只看 stages 会报成 4.9 h。
+    nights = [r for r in _read_csv_rows(os.path.join(fine, "sleep_nights_cloud.csv"))
+              if (r.get("night") or "") == date]
+    segs = []
+    for r in nights:
+        segs.append({
+            "bedtime": r.get("bedtime"), "wake": r.get("wake"),
+            "duration_min": _to_float(r.get("duration_min")),
+            "staged": bool((r.get("stage_count") or "0").strip() not in ("", "0")),
+        })
+    segs.sort(key=lambda x: x.get("bedtime") or "")
+    out["sleep_sessions"] = segs
+    out["sleep_session_count"] = len(segs)
+    tot = sum((x.get("duration_min") or 0) for x in segs)
+    out["sleep_total_min"] = int(round(tot))
+    out["sleep_total_h"] = round(tot / 60.0, 2)
+    out["sleep_sum_note"] = ("睡眠总时长 = 该夜全部段落之和（含没有分期数据的段落）；"
+                             "sleep_stages 只有带分期的段落，不能拿来当总睡眠。")
+
     acts = []
     try:
         rows, _ = load_csv()
@@ -2277,7 +2345,7 @@ def cloud_sync():
                 step = {"step": name, "rc": p.returncode, "tail": tail,
                         "elapsed_ms": int((time.time() - t0) * 1000)}
                 if p.returncode != 0:
-                    step["err"] = [ln for ln in (p.stderr or "").strip().splitlines() if ln][-2:]
+                    step["err"] = [ln for ln in (p.stderr or "").strip().splitlines() if ln][-6:]
                     step["hint"] = ("看这一步的 stderr；token 过期就先 POST /cloud/refresh。"
                                     "单步失败不会清掉已有数据。")
                 return step
@@ -2317,7 +2385,7 @@ def cloud_sync():
         # 附加两步：补拉 1 分钟心率 + 睡眠分期（cloud_finest）。原三步不含它们，
         # 导致 hr_1min 落后 1–2 天、睡眠分期停在导出包日期（2026-12-02 实测停更）。
         # 增量模式只补本地最后一点之后的部分；任一失败只标记该步，不影响其他步。
-        for fkey, fdays, ftitle in (("heart_rate", 3, "心率 1 分钟"), ("sleep", 30, "睡眠分期")):
+        for fkey, fdays, ftitle in (("heart_rate", 3, "心率 1 分钟"), ("sleep", 7, "睡眠分期")):
             try:
                 fr = cloud_finest_pull(days=fdays, only=fkey, incremental=True)
                 fstep = {"step": "finest:" + fkey, "rc": 0 if fr.get("ok") else 1,
@@ -2360,7 +2428,7 @@ def cloud_sync():
                               "hint": "11 个明细 key 都在 7 天内，跳过"})
             else:
                 t1 = time.time()
-                fo = cloud_finest_pull(days=30, only=",".join(FINE_OTHERS + FINE_DAILY),
+                fo = cloud_finest_pull(days=10, only=",".join(FINE_OTHERS + FINE_DAILY),
                                        incremental=True)
                 ostep = {"step": "finest:others", "rc": 0 if fo.get("ok") else 1,
                          "tail": (fo.get("tail") or [])[-3:],
@@ -2543,7 +2611,7 @@ def serve_http(port, host="127.0.0.1"):
     from http.server import ThreadingHTTPServer, BaseHTTPRequestHandler
     from urllib.parse import urlparse, parse_qs
 
-    get_paths = ["/health", "/activities", "/activity", "/series", "/summary", "/tools",
+    get_paths = ["/health", "/activities", "/activity", "/series", "/summary", "/tools", "/local/details",
                  "/cloud/status", "/cloud/summary", "/cloud/latest", "/cloud/check", "/cloud/captcha",
                  "/cloud/hr", "/cloud/sleep", "/cloud/day", "/cloud/finest"]
     post_paths = ["/refresh", "/cloud/refresh", "/cloud/sync", "/cloud/login", "/cloud/logout",
@@ -2615,6 +2683,8 @@ def serve_http(port, host="127.0.0.1"):
                     return tool_health({})
                 if u.path == "/activities":
                     return tool_activities(q)
+                if u.path == "/local/details":
+                    return local_details_all(q)
                 if u.path == "/activity":
                     return tool_activity(q)
                 if u.path == "/series":
@@ -2741,3 +2811,4 @@ def main():
 
 if __name__ == "__main__":
     raise SystemExit(main())
+

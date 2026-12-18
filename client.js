@@ -2228,6 +2228,11 @@ function kmProfileModel(gps, opts) {
       const [health, setHealth] = useState(null)
       const [local, setLocal] = useState([])
       const [localErr, setLocalErr] = useState('')
+      // 本机明细批量预取：打开面板后一次把 42 条记录全部解析进内存，
+      // 之后点行是「秒开」，不需要一条一条点开等它导入。
+      const detailCache = useRef(new Map())
+      const [prefetch, setPrefetch] = useState({ total: 0, done: 0, at: 0 })
+      const lastScanRef = useRef(0)
       const [rows, setRows] = useState([])           // 云端活动（最多 200 条，接口上限）
       const [rowsTotal, setRowsTotal] = useState(0)
       const [rowsErr, setRowsErr] = useState('')
@@ -2438,9 +2443,73 @@ const [scrolled, setScrolled] = useState(0)      // 面板正文已滚动距离�
         }
       }, [])
 
+      // 把本机记录的明细一次性入库：/local/details 一次拿全部（服务端缓存 5 分钟），
+      // 逐秒采样点再按条取 /series（只在缺的时候）。打开面板后台完成，
+      // 之后点任意一条都是 0 等待 —— 这就是「嵌进同步链路的自动导入」。
+      const prefetchDetails = useCallback(async (list) => {
+        const items = (list || []).filter((r) => r && r.date)
+        if (!items.length) return
+        const missing = items.filter((r) => !detailCache.current.has('local:' + (r.date || '') + ' ' + (r.time || '')))
+        if (!missing.length) return
+        setPrefetch({ total: items.length, done: items.length - missing.length, at: Date.now() })
+        let detailMap = {}
+        try {
+          const d = await get('/local/details')
+          detailMap = (d && d.items) || {}
+        } catch (e) { /* 服务端还没升级：退回逐条 /activity */ }
+        let done = items.length - missing.length
+        const queue = missing.slice()
+        const worker = async () => {
+          while (queue.length) {
+            const row = queue.shift()
+            const ck = 'local:' + (row.date || '') + ' ' + (row.time || '')
+            if (!detailCache.current.has(ck)) {
+              try {
+                let a = detailMap[(row.date || '') + ' ' + (row.time || '')] || null
+                if (!a) {
+                  let url = '/activity?date=' + encodeURIComponent(row.date) + '&detail=1'
+                  if (row.time) url += '&time=' + encodeURIComponent(row.time)
+                  a = await get(url)
+                }
+                const s = await get('/series?date=' + encodeURIComponent(row.date) + '&step=10')
+                if (s && !s.__err) {
+                  detailCache.current.set(ck, {
+                    row,
+                    points: (s && s.points) || [],
+                    samples: (s && s.samples) || 0,
+                    step: (s && s.step) || 10,
+                    csv: s && s.full_csv,
+                    splits: (a && a.splits) || null,
+                    gps: (a && a.gps) || null,
+                    splitsSource: (a && a.splits_source) || '',
+                    hr1: (a && a.hr_1min) || null,
+                    hr1Note: (a && a.hr_1min_note) || '',
+                    timeSplits: (a && a.time_splits) || null,
+                    timeSplitsNote: (a && a.time_splits_note) || '',
+                    detailError: (a && a.detail_error) || '',
+                  })
+                }
+              } catch (e) { /* 单条失败不影响整批 */ }
+            }
+            done += 1
+            if (done % 3 === 0) setPrefetch((p) => ({ total: p.total, done, at: p.at }))
+          }
+        }
+        await Promise.all([worker(), worker(), worker()])
+        setPrefetch({ total: items.length, done: items.length, at: Date.now() })
+      }, [])
+
       const load = useCallback(async (opts) => {
         const quiet = !!(opts && opts.quiet)
         if (!quiet) setLoading(true)
+        // 打开面板顺手重扫一次本机镜像（0.5s，VHD 没挂载时直接失败跳过）。
+        // 这一步就是「全量导入」：App 同步过的记录会一次性全进来，不用逐条点。
+        try {
+          if (Date.now() - lastScanRef.current > 60000) {
+            lastScanRef.current = Date.now()
+            await post('/refresh', {})
+          }
+        } catch (e) { /* 镜像不可用不影响云端功能 */ }
         try {
           const hlt = await get('/health')
           setHealth(hlt)
@@ -2517,6 +2586,13 @@ const [scrolled, setScrolled] = useState(0)      // 面板正文已滚动距离�
         const t = setInterval(() => load({ quiet: true }), 60000)
         return () => clearInterval(t)
       }, [open, load, prefs.autoRefresh])
+
+      // 面板打开后把本机明细批量预取：42 条约 1~2 秒，之后点任何一行都是秒开。
+      useEffect(() => {
+        if (!open || !local.length) return undefined
+        const t = setTimeout(() => { prefetchDetails(local) }, 400)
+        return () => clearTimeout(t)
+      }, [open, local, prefetchDetails])
 
       // ── 插件本体更新 ───────────────────────────────────────────────────
       // 只查 GitHub 上的 latest Release；发现新版时按用户偏好决定「只提示」还是
@@ -3212,6 +3288,12 @@ const [scrolled, setScrolled] = useState(0)      // 面板正文已滚动距离�
             step: (s && s.step) || 10,
             csv: s && s.full_csv,
           }))
+          detailCache.current.set('local:' + (date || '') + ' ' + (tm || ''), Object.assign({}, common, {
+            points: (s && s.points) || [],
+            samples: (s && s.samples) || 0,
+            step: (s && s.step) || 10,
+            csv: s && s.full_csv,
+          }))
         })
       }
 
@@ -3270,6 +3352,15 @@ const [scrolled, setScrolled] = useState(0)      // 面板正文已滚动距离�
         if (!row || !row.date) {
           detailSeq.current += 1
           setDetail({ key, row: row || {}, agg: true })
+          return
+        }
+        // 批量预取命中：直接展示，点击到出现 0 等待。
+        const cached = kind === 'local'
+          ? detailCache.current.get('local:' + (row.date || '') + ' ' + (row.time || ''))
+          : null
+        if (cached) {
+          detailSeq.current += 1
+          setDetail(Object.assign({}, cached, { key, row }))
           return
         }
         if (kind !== 'local' && !hasLocalSeries(row)) {
@@ -4502,6 +4593,14 @@ const [scrolled, setScrolled] = useState(0)      // 面板正文已滚动距离�
             '本机读取失败：' + localErr,
             local.length ? h('span', { style: { color: C.dim } }, '（下面是上次载入的数据）') : null,
             h('span', { style: { marginLeft: 6 } }, btn('重试', load, { title: '重新读取本机镜像；不会触发重新扫描' }))) : null,
+
+          (tab === 'local' && prefetch.total > 0 && prefetch.done < prefetch.total) ? h('div', {
+            style: { color: C.dim, marginBottom: 6, lineHeight: 1.5 },
+          }, '正在后台导入本机明细 ' + prefetch.done + ' / ' + prefetch.total + ' …（不用逐条点开）') : null,
+
+          (tab === 'local' && prefetch.total > 0 && prefetch.done >= prefetch.total) ? h('div', {
+            style: { color: C.dim, marginBottom: 6, lineHeight: 1.5 },
+          }, '本机明细已全部导入（' + prefetch.total + ' 条）：点任意一行秒开，不用再一条条点。') : null,
 
           (tab === 'local' && local.length > 0 && health && health.records > local.length) ? h('div', {
             style: { color: C.dim, marginBottom: 6, lineHeight: 1.5 },

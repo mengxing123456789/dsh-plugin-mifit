@@ -158,8 +158,19 @@ def do_rhr(sess, days, sleep_s):
         rows.append([ts2s(dt)[:10], ts2s(dt), bpm])
     p = os.path.join(OUT, "resting_heart_rate.csv")
     rows = merge_rows(p, rows, (1,))
+    # 合并后历史行是 CSV 读回来的字符串，新行是 int —— 混在一起 min() 会抛
+    # TypeError: '<' not supported between 'int' and 'str'（2026-12-18 实测）。
+    # 统一成 int 再写、再统计，保证文件里不会出现两种类型。
+    norm = []
+    for r in rows:
+        try:
+            r = [r[0], r[1], int(float(r[2]))]
+        except (TypeError, ValueError, IndexError):
+            r = [r[0] if r else "", r[1] if len(r) > 1 else "", None]
+        norm.append(r)
+    rows = norm
     n = write_csv(p, ["date", "time", "bpm"], rows)
-    vals = [r[2] for r in rows if r[2]]
+    vals = [r[2] for r in rows if isinstance(r[2], (int, float))]
     print("  %d 行 → %s" % (n, p))
     if vals:
         print("  %d 天，min %d / 中位 %s / max %d"
